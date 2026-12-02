@@ -1,8 +1,9 @@
 // Service Worker for Business Expense Tracker – Small Business PWA
-const CACHE_NAME = 'bet-cache-v3';
+const CACHE_NAME = 'bet-cache-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
+  '/privacy-policy.html',
   '/favicon.png',
   '/icon-192.png',
   '/icon-512.png',
@@ -43,6 +44,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') {
+    return;
+  }
+
+  const requestUrl = new URL(event.request.url);
+
+  // Never hijack standalone public Privacy Policy page to the React SPA index.html
+  if (requestUrl.pathname === '/privacy-policy.html' || requestUrl.pathname === '/privacy-policy') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/privacy-policy.html', clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match('/privacy-policy.html'))
+    );
     return;
   }
 

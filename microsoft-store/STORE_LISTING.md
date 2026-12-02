@@ -52,7 +52,7 @@ Your core bookkeeping records (transactions, clients, invoices, categories, recu
 ---
 
 ## 5. Privacy Policy & Disclosures
-- **Privacy Policy URL**: `[PUBLISHER_TO_PROVIDE_PUBLIC_HTTPS_ORIGIN]/privacy` (accessible publicly without login at `/privacy` and inside the app via Settings / Profile Menu / Footer)
+- **Privacy Policy URL**: `https://business-expenses-tracker.vercel.app/privacy-policy.html` (standalone public HTML page accessible without login; also available at `/privacy-policy` and inside the app)
 - **Local Bookkeeping Data**: Income, expenses, clients, invoices, categories, recurring bills, and receipt attachments are stored locally on the user's device (IndexedDB and localStorage) and are not uploaded to remote accounting servers.
 - **Optional Subscription Payments**: Customers in India purchasing Pro subscriptions pay via **Razorpay** (`https://razorpay.com/privacy-policy/`). Customers outside India pay via **PayPal** (`https://www.paypal.com/in/legalhub/paypal/privacy-full`). The application's billing backend receives limited subscription status, plan metadata, and transaction identifiers required to verify and manage Pro entitlements.
 - **Third-Party Analytics / Ads**: None. Zero analytics SDKs, advertising frameworks, or crash-reporting trackers are present.

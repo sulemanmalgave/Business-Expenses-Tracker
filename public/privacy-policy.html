@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Business Expense Tracker – Small Business</title>
+    <meta
+      name="description"
+      content="Official standalone Privacy Policy for Business Expense Tracker – Small Business covering local IndexedDB storage, Razorpay (India) and PayPal (International) subscription payments, security practices, data retention, and user controls."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#0F172A" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png" />
+    <style>
+      :root {
+        --bg: #020617;
+        --surface: #0f172a;
+        --surface-alt: #1e293b;
+        --border: #1e293b;
+        --border-strong: #334155;
+        --text: #f1f5f9;
+        --text-muted: #94a3b8;
+        --text-body: #cbd5e1;
+        --accent: #3b82f6;
+        --accent-soft: rgba(59, 130, 246, 0.14);
+        --accent-border: rgba(59, 130, 246, 0.35);
+        --accent-text: #93c5fd;
+        --amber-bg: rgba(120, 53, 15, 0.28);
+        --amber-border: rgba(217, 119, 6, 0.45);
+        --amber-text: #fde68a;
+        --emerald: #34d399;
+        --code-bg: #1e293b;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f8fafc;
+          --surface: #ffffff;
+          --surface-alt: #f1f5f9;
+          --border: #e2e8f0;
+          --border-strong: #cbd5e1;
+          --text: #0f172a;
+          --text-muted: #475569;
+          --text-body: #334155;
+          --accent: #2563eb;
+          --accent-soft: #eff6ff;
+          --accent-border: #bfdbfe;
+          --accent-text: #1d4ed8;
+          --amber-bg: #fffbeb;
+          --amber-border: #fcd34d;
+          --amber-text: #78350f;
+          --emerald: #059669;
+          --code-bg: #e2e8f0;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+        background-color: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page-wrap {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 32px 20px 56px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 28px;
+        margin-bottom: 22px;
+      }
+
+      .header-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .brand-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        object-fit: contain;
+        border: 1px solid var(--border-strong);
+        background: var(--accent-soft);
+        flex-shrink: 0;
+      }
+
+      .eyebrow {
+        margin: 0 0 4px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent-text);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        line-height: 1.2;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: var(--text);
+      }
+
+      .meta-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+      }
+
+      .badge {
+        display: inline-block;
+        padding: 5px 10px;
+        border-radius: 8px;
+        background: var(--surface-alt);
+        border: 1px solid var(--border-strong);
+        color: var(--text-body);
+      }
+
+      .badge-accent {
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: var(--accent-text);
+        font-weight: 600;
+      }
+
+      .lead {
+        margin: 0 0 20px;
+        font-size: 15px;
+        color: var(--text-body);
+      }
+
+      .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .summary-box {
+        background: var(--surface-alt);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        padding: 14px 16px;
+      }
+
+      .summary-box h2 {
+        margin: 0 0 6px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .summary-box p {
+        margin: 0;
+        font-size: 12.5px;
+        color: var(--text-muted);
+        line-height: 1.5;
+      }
+
+      .toc-title {
+        margin: 0 0 12px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+      }
+
+      .toc-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px 12px;
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+
+      .toc-grid a {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 13px;
+        color: var(--text-body);
+        text-decoration: none;
+        transition: background-color 0.15s ease, color 0.15s ease;
+      }
+
+      .toc-grid a:hover,
+      .toc-grid a:focus-visible {
+        background: var(--surface-alt);
+        color: var(--accent-text);
+      }
+
+      article.policy-body section {
+        padding: 26px 0;
+        border-top: 1px solid var(--border);
+        scroll-margin-top: 20px;
+      }
+
+      article.policy-body section:first-child {
+        padding-top: 0;
+        border-top: none;
+      }
+
+      article.policy-body section:last-child {
+        padding-bottom: 0;
+      }
+
+      h2.section-heading {
+        margin: 0 0 12px;
+        font-size: 19px;
+        font-weight: 700;
+        color: var(--text);
+        letter-spacing: -0.01em;
+      }
+
+      h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      p {
+        margin: 0 0 12px;
+        font-size: 14.5px;
+        color: var(--text-body);
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      ul {
+        margin: 0 0 14px;
+        padding-left: 20px;
+        color: var(--text-body);
+        font-size: 14.5px;
+      }
+
+      li {
+        margin-bottom: 8px;
+      }
+
+      li:last-child {
+        margin-bottom: 0;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.9em;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: var(--code-bg);
+        color: var(--text);
+      }
+
+      a {
+        color: var(--accent-text);
+        text-underline-offset: 3px;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        margin: 14px 0;
+      }
+
+      .subcard {
+        background: var(--surface-alt);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        padding: 18px;
+      }
+
+      .subcard p,
+      .subcard ul {
+        font-size: 13.5px;
+      }
+
+      .provider-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      .provider-region {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--accent-text);
+      }
+
+      .provider-name {
+        font-size: 14px;
+        font-weight: 800;
+        color: var(--text);
+      }
+
+      .provider-link {
+        display: inline-block;
+        margin-top: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--accent-text);
+      }
+
+      .callout-amber {
+        background: var(--amber-bg);
+        border: 1px solid var(--amber-border);
+        color: var(--amber-text);
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-top: 14px;
+      }
+
+      .callout-amber strong {
+        color: inherit;
+      }
+
+      .callout-amber p {
+        color: inherit;
+        font-size: 13.5px;
+      }
+
+      .callout-title {
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
+
+      .contact-box {
+        background: var(--surface-alt);
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-top: 12px;
+      }
+
+      .contact-box p {
+        font-size: 13.5px;
+        margin-bottom: 6px;
+      }
+
+      .contact-box p:last-child {
+        margin-bottom: 0;
+      }
+
+      footer.page-footer {
+        text-align: center;
+        font-size: 12.5px;
+        color: var(--text-muted);
+        padding-top: 8px;
+      }
+
+      @media (max-width: 760px) {
+        .page-wrap {
+          padding: 18px 14px 40px;
+        }
+
+        .card {
+          padding: 20px 18px;
+          border-radius: 16px;
+        }
+
+        h1 {
+          font-size: 23px;
+        }
+
+        .summary-grid,
+        .toc-grid,
+        .two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page-wrap">
+      <!-- Document Header -->
+      <header class="card">
+        <div class="header-top">
+          <div class="brand-row">
+            <img
+              src="/icon-192.png"
+              alt="Business Expense Tracker icon"
+              class="brand-icon"
+              width="48"
+              height="48"
+            />
+            <div>
+              <p class="eyebrow">Business Expense Tracker &ndash; Small Business</p>
+              <h1>Privacy Policy</h1>
+            </div>
+          </div>
+
+          <div class="meta-badges">
+            <span class="badge">Effective: November 19, 2026</span>
+            <span class="badge badge-accent">Version 2.0</span>
+          </div>
+        </div>
+
+        <p class="lead">
+          This Privacy Policy explains how <strong>Business Expense Tracker &ndash; Small Business</strong> handles
+          your business records, local device storage, and optional Pro subscription payments. It is written in plain
+          language so you know clearly what remains on your device and what is processed when you purchase or manage a
+          subscription.
+        </p>
+
+        <div class="summary-grid">
+          <div class="summary-box">
+            <h2>Local Financial Records</h2>
+            <p>
+              Income, expenses, clients, invoices, categories, recurring bills, and receipts are stored locally on your
+              device in IndexedDB and browser storage.
+            </p>
+          </div>
+
+          <div class="summary-box">
+            <h2>Regional Payment Gateways</h2>
+            <p>
+              Optional Pro subscriptions are processed through <strong>Razorpay</strong> (India) and
+              <strong>PayPal</strong> (outside India).
+            </p>
+          </div>
+
+          <div class="summary-box">
+            <h2>No Ad or Analytics Trackers</h2>
+            <p>
+              We do not sell your financial data and do not include third-party advertising, analytics, or crash
+              tracking SDKs.
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Table of Contents -->
+      <nav class="card" aria-label="Privacy Policy Contents">
+        <p class="toc-title">Contents</p>
+        <ul class="toc-grid">
+          <li><a href="#scope">1. Introduction &amp; Scope</a></li>
+          <li><a href="#information-stored">2. Information Collected or Stored</a></li>
+          <li><a href="#local-storage">3. Local Storage &amp; Offline Use</a></li>
+          <li><a href="#payment-processing">4. Payment Processing (Razorpay &amp; PayPal)</a></li>
+          <li><a href="#how-used">5. How Information Is Used</a></li>
+          <li><a href="#data-sharing">6. Data Sharing &amp; Third Parties</a></li>
+          <li><a href="#security">7. Security Practices</a></li>
+          <li><a href="#retention">8. Data Retention</a></li>
+          <li><a href="#user-controls">9. User Rights, Export &amp; Deletion</a></li>
+          <li><a href="#children">10. Children&rsquo;s Privacy</a></li>
+          <li><a href="#international">11. International Processing</a></li>
+          <li><a href="#changes">12. Changes to This Policy</a></li>
+          <li><a href="#contact">13. Contact &amp; Support</a></li>
+        </ul>
+      </nav>
+
+      <!-- Full Policy Body -->
+      <article class="card policy-body">
+        <!-- Section 1 -->
+        <section id="scope">
+          <h2 class="section-heading">1. Introduction and Application Scope</h2>
+          <p>
+            This Privacy Policy applies to the <strong>Business Expense Tracker &ndash; Small Business</strong> web
+            application, installed Progressive Web App (PWA), and Windows / Microsoft Store packaged application
+            (collectively, the &ldquo;Application&rdquo;).
+          </p>
+          <p>
+            The Application is designed for freelancers, consultants, and small business owners to record income and
+            expenses, manage client details, generate invoices and financial statements, and optionally subscribe to Pro
+            features. By using the Application, you acknowledge the data handling practices described below.
+          </p>
+        </section>
+
+        <!-- Section 2 -->
+        <section id="information-stored">
+          <h2 class="section-heading">2. Information Collected or Stored</h2>
+          <p>
+            We distinguish clearly between information stored only on your local device and limited billing information
+            transmitted to external services when you use optional Pro subscription features.
+          </p>
+
+          <div class="two-col">
+            <div class="subcard">
+              <h3>A. Stored Locally on Your Device</h3>
+              <p>Entered by you and stored in your browser/app storage (not uploaded to our servers):</p>
+              <ul>
+                <li>
+                  <strong>Business &amp; workspace profile:</strong> business name, owner/manager name, optional contact
+                  email, business type, base currency, tax reserve percentage, financial year start, and display format
+                  preferences.
+                </li>
+                <li>
+                  <strong>Income &amp; expense records:</strong> amounts, dates, descriptions, types, currencies,
+                  exchange rates, payment methods, accounts, transfer tags, projects, and notes.
+                </li>
+                <li>
+                  <strong>Client records:</strong> client names, company names, emails, phone numbers, billing
+                  addresses, tax/GST identifiers, notes, and archive status.
+                </li>
+                <li>
+                  <strong>Invoices, estimates &amp; recurring bills:</strong> line items, tax rates, invoice totals,
+                  recurring bill schedules, and due dates.
+                </li>
+                <li>
+                  <strong>Receipt attachments:</strong> receipt files (PNG, JPG, WebP, or PDF attachments) that you
+                  attach to transactions.
+                </li>
+                <li>
+                  <strong>Categories &amp; statements:</strong> default and custom categories, plus locally generated
+                  financial reports and statements.
+                </li>
+                <li>
+                  <strong>Local access protection:</strong> your chosen workspace display name, salted SHA-256 hash of
+                  your 6-digit PIN, optional recovery question, and salted hash of your recovery answer.
+                </li>
+                <li>
+                  <strong>App preferences:</strong> light/dark theme choice, recent in-app search terms, last backup
+                  timestamp, and temporary pre-restore safety snapshots.
+                </li>
+              </ul>
+            </div>
+
+            <div class="subcard">
+              <h3>B. Stored &amp; Transmitted for Optional Pro Subscriptions</h3>
+              <p>Only used if you purchase, verify, restore, or cancel a Pro plan:</p>
+              <ul>
+                <li>
+                  <strong>Checkout request details:</strong> selected plan (Pro Monthly or Pro Yearly), selected billing
+                  region (India or International), and your profile owner name and email (when provided).
+                </li>
+                <li>
+                  <strong>Subscription status &amp; identifiers:</strong> payment provider name (Razorpay or PayPal),
+                  subscription ID, payment ID, verification signature, plan interval, billing currency/amount,
+                  subscription status, cancellation preference, and renewal/expiry date.
+                </li>
+                <li>
+                  <strong>Payment credentials:</strong> entered directly with Razorpay or PayPal during checkout. The
+                  Application does <strong>not</strong> collect or store complete card numbers, CVV codes, UPI PINs,
+                  bank passwords, or PayPal account passwords.
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 3 -->
+        <section id="local-storage">
+          <h2 class="section-heading">3. Local Storage and Offline Functionality</h2>
+          <p>
+            The Application stores your financial records locally on your device using standard web storage
+            technologies:
+          </p>
+          <ul>
+            <li>
+              <strong>IndexedDB (<code>BusinessExpenseTrackerDB</code>):</strong> primary local database storing your
+              transactions, categories, recurring bills, business profile, client directory, and attached receipt files.
+            </li>
+            <li>
+              <strong>localStorage:</strong> stores secondary local workspace mirrors, theme preferences, multi-business
+              workspace lists, recent search queries, last backup timestamp, pre-restore snapshots, and hashed local PIN
+              credentials.
+            </li>
+            <li>
+              <strong>sessionStorage:</strong> stores a temporary session flag indicating whether the PIN lock is
+              unlocked in the current browser tab or app window.
+            </li>
+          </ul>
+          <p>
+            Your day-to-day bookkeeping records (transactions, clients, categories, receipts, invoices, and statements)
+            remain on your device and are <strong>not</strong> uploaded to remote accounting servers. An internet
+            connection is required for initial application loading, updates, and optional Pro subscription checkout,
+            status verification, restoration, or cancellation.
+          </p>
+
+          <div class="callout-amber">
+            <p class="callout-title">Important Notice About Browser &amp; Device Storage</p>
+            <p>
+              Local browser and PWA storage is <strong>not permanent or guaranteed storage</strong>. Clearing your
+              browser or site data, resetting the application, uninstalling the app, switching devices, or experiencing
+              operating system or hardware failure will remove locally stored financial records. We strongly recommend
+              exporting regular JSON backups or CSV files from <strong>Backup &amp; Restore</strong> and keeping them in
+              a safe location you control.
+            </p>
+          </div>
+        </section>
+
+        <!-- Section 4 -->
+        <section id="payment-processing">
+          <h2 class="section-heading">4. Payment Processing and Third-Party Providers</h2>
+          <p>
+            Core bookkeeping features are available on the Free Plan without payment. If you choose to purchase or renew
+            an optional Pro subscription (Pro Monthly or Pro Yearly), payment processing is handled by one of two
+            independent payment providers based on your selected billing region:
+          </p>
+
+          <div class="two-col">
+            <div class="subcard">
+              <div class="provider-header">
+                <span class="provider-region">India (INR &#8377;)</span>
+                <span class="provider-name">Razorpay</span>
+              </div>
+              <p>
+                Customers in India use <strong>Razorpay</strong> to purchase or renew Pro subscriptions. When you start
+                checkout, our backend server sends your selected plan, billing interval, and (if provided in your
+                profile) your contact email to Razorpay to create a subscription. Razorpay&rsquo;s hosted checkout
+                script (<code>checkout.razorpay.com</code>) is loaded in your browser and may be prefilled with your
+                profile name and email.
+              </p>
+              <p>
+                Razorpay independently collects and processes your payment method details (such as UPI, card, or
+                netbanking information) as required to authorize, complete, secure, and manage your subscription under
+                Razorpay&rsquo;s own privacy policy.
+              </p>
+              <a
+                href="https://razorpay.com/privacy-policy/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="provider-link"
+              >
+                Read Razorpay Privacy Policy &rarr;
+              </a>
+            </div>
+
+            <div class="subcard">
+              <div class="provider-header">
+                <span class="provider-region">Outside India (USD $)</span>
+                <span class="provider-name">PayPal</span>
+              </div>
+              <p>
+                Customers outside India use <strong>PayPal</strong> to purchase or renew Pro subscriptions. When you
+                start checkout, our backend server sends your selected plan and (when provided in your profile) your
+                name and email address to PayPal&rsquo;s Subscriptions API to create a checkout approval link. You
+                complete approval directly on PayPal&rsquo;s website.
+              </p>
+              <p>
+                PayPal independently collects and processes your PayPal account, card, billing, and transaction
+                information as required to authorize, complete, secure, and manage recurring payments under
+                PayPal&rsquo;s own privacy policy.
+              </p>
+              <a
+                href="https://www.paypal.com/in/legalhub/paypal/privacy-full"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="provider-link"
+              >
+                Read PayPal Privacy Statement &rarr;
+              </a>
+            </div>
+          </div>
+
+          <p>
+            <strong>What our Application receives and retains from payment processing:</strong> When verifying,
+            checking, restoring, or cancelling a subscription, our backend receives limited billing metadata from
+            Razorpay or PayPal&mdash;specifically your subscription identifier, payment identifier (for Razorpay),
+            cryptographic verification signature, subscription status, billing interval, currency/amount, and next
+            renewal or expiry date. This limited metadata is stored in your local profile and temporarily cached in
+            server memory to confirm your Pro entitlement.
+          </p>
+          <p>
+            The Application does <strong>not</strong> receive, access, or store your full credit/debit card number, CVV
+            security code, bank login credentials, or PayPal account password. Both Razorpay and PayPal maintain their
+            own independent privacy policies, security standards, and legal data-retention practices.
+          </p>
+        </section>
+
+        <!-- Section 5 -->
+        <section id="how-used">
+          <h2 class="section-heading">5. How Information Is Used</h2>
+          <p>
+            Information stored or processed by the Application is used strictly to deliver the features you request:
+          </p>
+          <ul>
+            <li>
+              To display and calculate your income, expenses, cash flow, category summaries, client profitability, tax
+              reserve estimates, invoices, and statements locally on your device.
+            </li>
+            <li>To protect local workspace access using your 6-digit PIN and optional recovery question.</li>
+            <li>
+              To export your data to CSV/Excel spreadsheets or JSON backup files and restore backups when requested by
+              you.
+            </li>
+            <li>
+              To create checkout sessions, verify payment authenticity, check active renewal standing, restore licenses
+              by Subscription ID, and process cancellation requests for Pro subscriptions.
+            </li>
+          </ul>
+        </section>
+
+        <!-- Section 6 -->
+        <section id="data-sharing">
+          <h2 class="section-heading">6. Data Sharing and Disclosure</h2>
+          <p>
+            We do not sell, rent, or trade your personal or business financial information. Data flows are limited to
+            the following:
+          </p>
+          <ul>
+            <li>
+              <strong>Local device processing:</strong> All accounting entries, clients, invoices, receipt images, and
+              reports remain on your device unless you manually export and share a file yourself.
+            </li>
+            <li>
+              <strong>Application billing backend:</strong> Used only when you initiate Pro checkout, verify a payment,
+              sync subscription status, recover a license by Subscription ID, or cancel renewal. Your bookkeeping ledger
+              is never sent to this backend.
+            </li>
+            <li>
+              <strong>Razorpay (India):</strong> Receives subscription creation, verification, status, and cancellation
+              requests for Indian Pro subscriptions.
+            </li>
+            <li>
+              <strong>PayPal (Outside India):</strong> Receives subscription creation, verification, status, and
+              cancellation requests for International Pro subscriptions.
+            </li>
+            <li>
+              <strong>Hosting infrastructure:</strong> Standard web requests to load the Application or call billing
+              endpoints pass through the web hosting provider serving the Application, which may maintain standard
+              technical server logs (such as IP address and request timestamps).
+            </li>
+            <li>
+              <strong>Analytics, advertising, and crash reporting:</strong> The Application does <strong>not</strong>
+              include any third-party analytics services, advertising networks, tracking pixels, or automated
+              crash-reporting SDKs.
+            </li>
+          </ul>
+        </section>
+
+        <!-- Section 7 -->
+        <section id="security">
+          <h2 class="section-heading">7. Security Practices</h2>
+          <p>We apply practical technical safeguards aligned with the Application&rsquo;s architecture:</p>
+          <ul>
+            <li>
+              <strong>Local PIN hashing:</strong> Your 6-digit access PIN and optional security recovery answer are
+              hashed locally using salted SHA-256 via the browser&rsquo;s Web Crypto API rather than stored in plain
+              text.
+            </li>
+            <li>
+              <strong>Server-side secret isolation:</strong> Razorpay and PayPal API secrets are stored exclusively on
+              the backend server in environment variables and are never included in frontend code or browser storage.
+            </li>
+            <li>
+              <strong>Payment verification &amp; replay protection:</strong> Razorpay payments are verified server-side
+              using timing-safe HMAC-SHA256 signature verification and Razorpay API checks. PayPal subscriptions are
+              verified directly against PayPal&rsquo;s Subscriptions API. Processed payment IDs are tracked to prevent
+              replay abuse.
+            </li>
+            <li>
+              <strong>Backup restore protection:</strong> Restoring a JSON backup file restores your financial records
+              and workspace preferences without trusting or overwriting verified subscription entitlements.
+            </li>
+            <li>
+              <strong>Honest disclosure on local data encryption:</strong> Financial records stored in IndexedDB and
+              <code>localStorage</code> are isolated to the app&rsquo;s browser origin, but they are
+              <strong>not encrypted at rest by the Application</strong>. Anyone with unlocked access to your operating
+              system profile or browser storage could inspect local records. Protect your device with a strong OS
+              password or Windows Hello, lock your screen when unattended, and store exported backups safely.
+            </li>
+          </ul>
+        </section>
+
+        <!-- Section 8 -->
+        <section id="retention">
+          <h2 class="section-heading">8. Data Retention</h2>
+          <ul>
+            <li>
+              <strong>Local financial data:</strong> Retained on your device until you edit it, delete it, reset the
+              application, clear site/browser data, or uninstall the app.
+            </li>
+            <li>
+              <strong>Backend subscription cache:</strong> Subscription status metadata is cached temporarily in server
+              memory to assist with status checks and resets when the server restarts; live status is checked directly
+              against Razorpay or PayPal as needed.
+            </li>
+            <li>
+              <strong>Payment provider records:</strong> Transaction, billing, invoice, and compliance records created
+              during checkout are retained independently by Razorpay or PayPal in accordance with their respective
+              privacy policies and applicable financial, tax, and anti-fraud laws.
+            </li>
+          </ul>
+        </section>
+
+        <!-- Section 9 -->
+        <section id="user-controls">
+          <h2 class="section-heading">9. User Rights and Controls (Export, Backup &amp; Deletion)</h2>
+          <p>You have direct control over the data stored in the Application:</p>
+          <ul>
+            <li>
+              <strong>Export your data:</strong> Export transactions, reports, and statements as Excel-compatible CSV
+              files or printable PDFs at any time&mdash;including on the Free Plan.
+            </li>
+            <li>
+              <strong>Backup and restore:</strong> Download a complete JSON backup of your transactions, categories,
+              clients, recurring bills, and profile from <strong>Backup &amp; Restore</strong>, and restore or merge
+              backups on any device.
+            </li>
+            <li>
+              <strong>Delete individual records:</strong> Delete individual transactions, custom categories, recurring
+              bills, or archive clients directly inside the Application.
+            </li>
+            <li>
+              <strong>Delete Local App Data (Reset Application):</strong> Available in
+              <strong>Backup &amp; Restore</strong>, the <strong>Reset Application</strong> option clears locally stored
+              transactions, custom categories, recurring bills, clients, attached receipt files in IndexedDB, recent
+              searches, pre-restore snapshots, and secondary workspace records, returning the local app to a clean
+              state.
+            </li>
+            <li>
+              <strong>What local deletion cannot delete:</strong> Resetting the Application or clearing browser data
+              deletes data only on your device. It <strong>cannot</strong> delete payment, subscription, billing, or tax
+              records held independently by <strong>Razorpay</strong> or <strong>PayPal</strong>, nor does deleting
+              local app data automatically cancel an active recurring subscription. To cancel a subscription, use
+              <strong>Cancel Renewal</strong> under <strong>My Subscription</strong> or cancel directly inside your
+              Razorpay or PayPal account.
+            </li>
+          </ul>
+        </section>
+
+        <!-- Section 10 -->
+        <section id="children">
+          <h2 class="section-heading">10. Children&rsquo;s Privacy</h2>
+          <p>
+            Business Expense Tracker &ndash; Small Business is a business bookkeeping tool intended for adults and
+            business operators. It is not directed to children under the age of 13 (or the minimum age required in your
+            jurisdiction), and we do not knowingly collect personal information from children.
+          </p>
+        </section>
+
+        <!-- Section 11 -->
+        <section id="international">
+          <h2 class="section-heading">11. International Data Processing</h2>
+          <p>
+            Your accounting records stay locally on your device in the country where you use the Application. However,
+            if you purchase a Pro subscription, your payment and subscription requests may be processed across
+            international borders by our hosting infrastructure, Razorpay (for Indian customers), or PayPal (for
+            customers outside India) in accordance with each provider&rsquo;s privacy policy and applicable data
+            protection laws.
+          </p>
+        </section>
+
+        <!-- Section 12 -->
+        <section id="changes">
+          <h2 class="section-heading">12. Changes to This Policy</h2>
+          <p>
+            We may update this Privacy Policy from time to time if application features, storage mechanisms, payment
+            providers, or legal requirements change. When we make updates, we will update the Effective Date and Policy
+            Version at the top of this page. Continued use of the Application after an update means you acknowledge the
+            revised policy.
+          </p>
+        </section>
+
+        <!-- Section 13 -->
+        <section id="contact">
+          <h2 class="section-heading">13. Contact and Support Information</h2>
+          <p>
+            If you have questions about this Privacy Policy, local data controls, or subscription billing inquiries,
+            please contact the application publisher using the official support contact details listed on the Microsoft
+            Store product page for <strong>Business Expense Tracker &ndash; Small Business</strong>.
+          </p>
+          <div class="contact-box">
+            <p><strong>Application:</strong> Business Expense Tracker &ndash; Small Business</p>
+            <p>
+              <strong>Publisher &amp; Support Contact:</strong> Official publisher support details are listed on the
+              Microsoft Store product page for this application.
+            </p>
+            <p>
+              <strong>Payment Provider Privacy Policies:</strong>
+              <a href="https://razorpay.com/privacy-policy/" target="_blank" rel="noopener noreferrer">
+                Razorpay (India)
+              </a>
+              &bull;
+              <a href="https://www.paypal.com/in/legalhub/paypal/privacy-full" target="_blank" rel="noopener noreferrer">
+                PayPal (International)
+              </a>
+            </p>
+          </div>
+        </section>
+      </article>
+
+      <footer class="page-footer">
+        <p>
+          Business Expense Tracker &ndash; Small Business &bull; Standalone Public Privacy Policy &bull;
+          <a href="/">Launch Application</a>
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>
