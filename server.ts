@@ -14,7 +14,36 @@ const PORT = parseInt(process.env.PORT || '3000', 10);
 const isProd = process.env.NODE_ENV === 'production';
 
 // Internal Server Integrity Secret (used for signing session tokens and preventing tampering)
-const SERVER_INTEGRITY_SECRET = process.env.SERVER_INTEGRITY_SECRET || 'bet_secret_integrity_key_982341890';
+const SERVER_INTEGRITY_SECRET = (() => {
+  if (process.env.SERVER_INTEGRITY_SECRET && process.env.SERVER_INTEGRITY_SECRET.trim().length >= 16) {
+    return process.env.SERVER_INTEGRITY_SECRET.trim();
+  }
+  if (isProd) {
+    console.warn('[Security] SERVER_INTEGRITY_SECRET is not set in production. Generating ephemeral secret for this process.');
+  }
+  return crypto.randomBytes(32).toString('hex');
+})();
+
+function signEntitlement(
+  subscriptionId: string,
+  planCode: string,
+  expiryDateYmd: string,
+  status: string
+): string {
+  return crypto
+    .createHmac('sha256', SERVER_INTEGRITY_SECRET)
+    .update(`${subscriptionId}|${planCode}|${expiryDateYmd}|${status}`)
+    .digest('hex');
+}
+
+function isTestSubscriptionId(subId?: string | null): boolean {
+  if (!subId) return false;
+  return (
+    subId.startsWith('sub_dev_') ||
+    subId.startsWith('sub_test_') ||
+    subId.startsWith('sub_offline_test_')
+  );
+}
 
 // In-memory processed payment IDs for replay-attack prevention
 const processedPaymentIds = new Set<string>();
@@ -127,7 +156,7 @@ async function resolvePayPalSetup(forceRefresh = false): Promise<VerifiedPayPalS
             return cachedPayPalSetup;
           }
         }
-      } catch (err: any) {
+      } catch (_err: any) {
         // Continue testing other combinations
       }
     }
@@ -152,15 +181,6 @@ function getPayPalBaseUrl(): string {
   return getPayPalEnvironment() === 'live'
     ? 'https://api-m.paypal.com'
     : 'https://api-m.sandbox.paypal.com';
-}
-
-function getPayPalWebUrl(): string {
-  if (cachedPayPalSetup) {
-    return cachedPayPalSetup.webUrl;
-  }
-  return getPayPalEnvironment() === 'live'
-    ? 'https://www.paypal.com'
-    : 'https://www.sandbox.paypal.com';
 }
 
 interface PayPalAuthResult {
@@ -249,7 +269,8 @@ async function getOrCreatePayPalPlan(planCode: 'pro_monthly' | 'pro_yearly'): Pr
         paypalProductIdCache = newProd.id;
       } else {
         const err = await createProdRes.text();
-        throw new Error(`Failed to create product on PayPal: ${err}`);
+        console.error('[PayPal] Failed to create product:', err);
+        throw new Error('Failed to initialize PayPal product catalog.');
       }
     }
   }
@@ -318,7 +339,8 @@ async function getOrCreatePayPalPlan(planCode: 'pro_monthly' | 'pro_yearly'): Pr
       return newPlan.id;
     } else {
       const err = await createPlanRes.text();
-      throw new Error(`Failed to create billing plan on PayPal: ${err}`);
+      console.error('[PayPal] Failed to create billing plan:', err);
+      throw new Error('Failed to initialize PayPal billing plan.');
     }
   }
 
@@ -399,13 +421,150 @@ async function getOrCreateRazorpayPlan(planCode: 'pro_monthly' | 'pro_yearly'): 
   return `plan_rzp_${planCode}`;
 }
 
+/**
+ * Direct gateway lookup helper for PayPal or Razorpay subscriptions
+ * so entitlement verification and recovery remain reliable across server restarts.
+ */
+async function fetchLiveSubscriptionFromProvider(
+  subscriptionId: string,
+  hintProvider?: 'razorpay' | 'paypal'
+): Promise<{
+  subscription: {
+    subscriptionId: string;
+    planCode: 'pro_monthly' | 'pro_yearly';
+    billingCountry: string;
+    currency: 'INR' | 'USD';
+    amount: number;
+    interval: 'month' | 'year';
+    status: 'active' | 'cancelled' | 'expired';
+    startDate: string;
+    expiryDate: string;
+    provider: 'razorpay' | 'paypal';
+    signature: string;
+    cancelAtPeriodEnd?: boolean;
+  };
+  providerStatus: string;
+} | null> {
+  const trimmedId = subscriptionId.trim();
+  if (!trimmedId || isTestSubscriptionId(trimmedId)) return null;
+
+  const tryPayPal =
+    hintProvider === 'paypal' ||
+    (!hintProvider && trimmedId.startsWith('I-'));
+  const tryRazorpay =
+    hintProvider === 'razorpay' ||
+    (!hintProvider && trimmedId.startsWith('sub_'));
+
+  if (tryPayPal && process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
+    try {
+      const accessToken = await getPayPalAccessToken();
+      if (accessToken) {
+        const ppRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${encodeURIComponent(trimmedId)}`, {
+          headers: { 'Authorization': `Bearer ${accessToken}` },
+        });
+        if (ppRes.ok) {
+          const ppData = await ppRes.json();
+          const isActive = ppData.status === 'ACTIVE' || ppData.status === 'APPROVED';
+          const isYearly =
+            ppData.plan_id === 'P-7CF62019K50503139NLS4VEA' ||
+            ppData.plan_id === paypalPlanCache.get('pro_yearly');
+          const planCode: 'pro_monthly' | 'pro_yearly' = isYearly ? 'pro_yearly' : 'pro_monthly';
+          const fallbackExpiry = new Date();
+          fallbackExpiry.setDate(fallbackExpiry.getDate() + (isYearly ? 365 : 30));
+          const expiryDate = ppData.billing_info?.next_billing_time
+            ? new Date(ppData.billing_info.next_billing_time).toISOString().split('T')[0]
+            : fallbackExpiry.toISOString().split('T')[0];
+          const startDate = ppData.start_time
+            ? new Date(ppData.start_time).toISOString().split('T')[0]
+            : new Date().toISOString().split('T')[0];
+          const status: 'active' | 'cancelled' | 'expired' = isActive
+            ? 'active'
+            : ppData.status === 'CANCELLED'
+            ? 'cancelled'
+            : 'expired';
+
+          const record = {
+            subscriptionId: trimmedId,
+            planCode,
+            billingCountry: 'INTL',
+            currency: 'USD' as const,
+            amount: isYearly ? 29.99 : 2.99,
+            interval: (isYearly ? 'year' : 'month') as 'month' | 'year',
+            status,
+            startDate,
+            expiryDate,
+            provider: 'paypal' as const,
+            cancelAtPeriodEnd: ppData.status === 'CANCELLED',
+            signature: signEntitlement(trimmedId, planCode, expiryDate, status),
+          };
+          activeSubscriptionsStore.set(trimmedId, record);
+          return { subscription: record, providerStatus: ppData.status };
+        }
+      }
+    } catch (err) {
+      console.warn('[PayPal] Live lookup error:', err);
+    }
+  }
+
+  if (tryRazorpay && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+    try {
+      const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+      const rzpRes = await fetch(`https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(trimmedId)}`, {
+        headers: { 'Authorization': `Basic ${auth}` },
+      });
+      if (rzpRes.ok) {
+        const rzpData = await rzpRes.json();
+        const isActive = rzpData.status === 'active' || rzpData.status === 'authenticated';
+        const isYearly =
+          rzpData.plan_id === razorpayPlanCache.get('pro_yearly') ||
+          rzpData.total_count === 5;
+        const planCode: 'pro_monthly' | 'pro_yearly' = isYearly ? 'pro_yearly' : 'pro_monthly';
+        const fallbackExpiry = new Date();
+        fallbackExpiry.setDate(fallbackExpiry.getDate() + (isYearly ? 365 : 30));
+        const expiryDate = rzpData.current_end
+          ? new Date(rzpData.current_end * 1000).toISOString().split('T')[0]
+          : fallbackExpiry.toISOString().split('T')[0];
+        const startDate = rzpData.start_at
+          ? new Date(rzpData.start_at * 1000).toISOString().split('T')[0]
+          : new Date().toISOString().split('T')[0];
+        const status: 'active' | 'cancelled' | 'expired' = isActive
+          ? 'active'
+          : rzpData.status === 'cancelled'
+          ? 'cancelled'
+          : 'expired';
+
+        const record = {
+          subscriptionId: trimmedId,
+          planCode,
+          billingCountry: 'IN',
+          currency: 'INR' as const,
+          amount: isYearly ? 1999 : 199,
+          interval: (isYearly ? 'year' : 'month') as 'month' | 'year',
+          status,
+          startDate,
+          expiryDate,
+          provider: 'razorpay' as const,
+          cancelAtPeriodEnd: rzpData.status === 'cancelled' || Boolean(rzpData.ended_at),
+          signature: signEntitlement(trimmedId, planCode, expiryDate, status),
+        };
+        activeSubscriptionsStore.set(trimmedId, record);
+        return { subscription: record, providerStatus: rzpData.status };
+      }
+    } catch (err) {
+      console.warn('[Razorpay] Live lookup error:', err);
+    }
+  }
+
+  return null;
+}
+
 // ==========================================
 // 3. BILLING API ENDPOINTS (NO WEBHOOKS)
 // ==========================================
 
 /**
  * GET /api/billing/config
- * Exposes payment gateway availability and public keys using only the 4 required credentials.
+ * Exposes payment gateway availability and public keys only (never secrets).
  */
 app.get('/api/billing/config', async (_req: Request, res: Response) => {
   const hasRazorpay = !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
@@ -415,7 +574,6 @@ app.get('/api/billing/config', async (_req: Request, res: Response) => {
   const payPalEnv = auth.environment || getPayPalEnvironment();
   const isLive = payPalEnv === 'live';
 
-  // Test token status dynamically so UI can display real connection status
   let payPalAuthStatus: 'connected' | 'auth_failed' | 'not_configured' = 'not_configured';
   let payPalErrorMessage: string | undefined = undefined;
 
@@ -424,12 +582,15 @@ app.get('/api/billing/config', async (_req: Request, res: Response) => {
       payPalAuthStatus = 'connected';
     } else {
       payPalAuthStatus = 'auth_failed';
-      payPalErrorMessage = auth.error || 'PayPal authentication failed. Verify credentials in developer.paypal.com.';
+      payPalErrorMessage = isProd
+        ? 'PayPal billing is temporarily unavailable.'
+        : (auth.error || 'PayPal authentication failed. Verify credentials in developer.paypal.com.');
     }
   }
 
   res.json({
     status: 'ok',
+    environment: isProd ? 'production' : 'development',
     providers: {
       razorpay: {
         enabled: hasRazorpay,
@@ -474,6 +635,17 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
       return;
     }
 
+    const sanitizedEmail =
+      typeof customerEmail === 'string' &&
+      customerEmail.trim().includes('@') &&
+      !customerEmail.trim().endsWith('.local')
+        ? customerEmail.trim().slice(0, 120)
+        : undefined;
+    const sanitizedName =
+      typeof customerName === 'string' && customerName.trim().length > 0
+        ? customerName.trim().slice(0, 100)
+        : undefined;
+
     const isIndia = String(billingCountry).toUpperCase() === 'IN' || String(billingCountry).toUpperCase() === 'INDIA';
 
     let amount: number;
@@ -517,15 +689,24 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     if (isIndia) {
       const hasRazorpayKeys = !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
       if (!hasRazorpayKeys) {
-        res.status(400).json({ 
-          error: 'Razorpay credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server. Please add them to your environment variables.',
-          code: 'RAZORPAY_NOT_CONFIGURED'
+        res.status(503).json({
+          error: isProd
+            ? 'Razorpay checkout is currently unavailable. Please try again later.'
+            : 'Razorpay credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server.',
+          code: 'RAZORPAY_NOT_CONFIGURED',
         });
         return;
       }
 
       const planId = await getOrCreateRazorpayPlan(planCode);
       const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+      const rzpNotes: Record<string, string> = {
+        app: 'Business Expense Tracker',
+      };
+      if (sanitizedEmail) {
+        rzpNotes.customerEmail = sanitizedEmail;
+      }
+
       const rzpRes = await fetch('https://api.razorpay.com/v1/subscriptions', {
         method: 'POST',
         headers: {
@@ -537,18 +718,16 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
           total_count: interval === 'month' ? 12 : 5,
           quantity: 1,
           customer_notify: 1,
-          notes: {
-            app: 'Business Expense Tracker',
-            customerEmail: customerEmail || 'user@example.com',
-          },
+          notes: rzpNotes,
         }),
       });
 
       if (!rzpRes.ok) {
         const errText = await rzpRes.text();
-        res.status(400).json({ 
-          error: `Razorpay API rejected subscription creation: ${errText}`,
-          code: 'RAZORPAY_API_ERROR'
+        console.error('[Razorpay] Subscription creation failed:', rzpRes.status, errText);
+        res.status(502).json({
+          error: 'Could not initialize Razorpay subscription checkout. Please try again.',
+          code: 'RAZORPAY_API_ERROR',
         });
         return;
       }
@@ -577,8 +756,16 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     const hasPayPalKeys = !!(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET);
     const authDetails = await getPayPalAuthDetails();
 
-    // If PayPal keys are not fully ready, provide separated dev testing mode
+    // Never allow dev test mode fallback in production builds
     if (!hasPayPalKeys || !authDetails.token) {
+      if (isProd) {
+        res.status(503).json({
+          error: 'PayPal checkout is currently unavailable. Please try again later.',
+          code: 'PAYPAL_NOT_CONFIGURED',
+        });
+        return;
+      }
+
       res.json({
         success: true,
         sessionId,
@@ -606,8 +793,9 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     try {
       planId = await getOrCreatePayPalPlan(planCode);
     } catch (planErr: any) {
-      res.status(400).json({
-        error: `Could not initialize PayPal subscription plan: ${planErr.message}`,
+      console.error('[PayPal] Plan initialization failed:', planErr.message);
+      res.status(502).json({
+        error: 'Could not initialize PayPal subscription plan. Please try again.',
         code: 'PAYPAL_PLAN_ERROR',
       });
       return;
@@ -615,6 +803,14 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
 
     // Determine public app origin for return and cancel redirects
     const appUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}` || 'http://localhost:3000';
+
+    const subscriberPayload: Record<string, any> = {};
+    if (sanitizedName) {
+      subscriberPayload.name = { given_name: sanitizedName };
+    }
+    if (sanitizedEmail) {
+      subscriberPayload.email_address = sanitizedEmail;
+    }
 
     const paypalRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions`, {
       method: 'POST',
@@ -624,10 +820,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
       },
       body: JSON.stringify({
         plan_id: planId,
-        subscriber: {
-          name: customerName ? { given_name: customerName } : undefined,
-          email_address: customerEmail || undefined,
-        },
+        ...(Object.keys(subscriberPayload).length > 0 ? { subscriber: subscriberPayload } : {}),
         application_context: {
           brand_name: 'Business Expense Tracker Pro',
           locale: 'en-US',
@@ -645,8 +838,9 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
 
     if (!paypalRes.ok) {
       const errText = await paypalRes.text();
-      res.status(400).json({
-        error: `PayPal Subscriptions API rejected creation (${paypalRes.status}): ${errText}`,
+      console.error('[PayPal] Subscription creation failed:', paypalRes.status, errText);
+      res.status(502).json({
+        error: 'PayPal could not create the subscription session. Please try again.',
         code: 'PAYPAL_SUBSCRIPTION_CREATE_ERROR',
       });
       return;
@@ -675,7 +869,7 @@ app.post('/api/billing/create-checkout-session', async (req: Request, res: Respo
     });
   } catch (error: any) {
     console.error('Error creating checkout session:', error);
-    res.status(500).json({ error: error.message || 'Internal server error creating checkout session' });
+    res.status(500).json({ error: 'Internal server error creating checkout session.' });
   }
 });
 
@@ -699,8 +893,8 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
       paypal_order_id,
     } = req.body;
 
-    if (!sessionId || !planCode) {
-      res.status(400).json({ error: 'Missing session or plan verification parameters' });
+    if (!sessionId || !planCode || (planCode !== 'pro_monthly' && planCode !== 'pro_yearly')) {
+      res.status(400).json({ error: 'Missing or invalid session or plan verification parameters.' });
       return;
     }
 
@@ -730,7 +924,9 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
         .update(`${razorpay_payment_id}|${razorpay_subscription_id}`)
         .digest('hex');
 
-      if (generatedSignature !== razorpay_signature) {
+      const sigA = Buffer.from(generatedSignature, 'utf8');
+      const sigB = Buffer.from(String(razorpay_signature), 'utf8');
+      if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
         res.status(400).json({ error: 'Invalid Razorpay payment signature. Payment cannot be verified.' });
         return;
       }
@@ -738,12 +934,16 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
       // Check status directly with Razorpay API (no webhooks needed)
       if (process.env.RAZORPAY_KEY_ID) {
         const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
-        const rzpStatusRes = await fetch(`https://api.razorpay.com/v1/subscriptions/${razorpay_subscription_id}`, {
+        const rzpStatusRes = await fetch(`https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(razorpay_subscription_id)}`, {
           headers: { 'Authorization': `Basic ${auth}` },
         });
 
         if (rzpStatusRes.ok) {
           const rzpSub = await rzpStatusRes.json();
+          if (['cancelled', 'halted', 'expired', 'completed'].includes(String(rzpSub.status || '').toLowerCase())) {
+            res.status(400).json({ error: `Razorpay subscription is not active (status: ${rzpSub.status}).` });
+            return;
+          }
           if (rzpSub.current_end) {
             calculatedExpiryDate = new Date(rzpSub.current_end * 1000);
           }
@@ -757,8 +957,12 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
         return;
       }
 
-      // If separated development test mode
-      if (paypal_subscription_id.startsWith('sub_dev_')) {
+      // Development test mode is strictly forbidden in production
+      if (isTestSubscriptionId(paypal_subscription_id)) {
+        if (isProd) {
+          res.status(403).json({ error: 'Test subscriptions are disabled in production.' });
+          return;
+        }
         if (!token) {
           res.status(400).json({ error: 'Missing security token for development verification.' });
           return;
@@ -775,21 +979,22 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
         // Genuine PayPal REST API Verification
         const accessToken = await getPayPalAccessToken();
         if (!accessToken) {
-          res.status(400).json({ 
-            error: 'Unable to authenticate with PayPal server to verify subscription. Please check PayPal credentials.',
+          res.status(503).json({
+            error: 'Unable to connect to PayPal to verify subscription status. Please try again.',
             code: 'PAYPAL_AUTH_FAILED',
           });
           return;
         }
 
-        const paypalRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${paypal_subscription_id}`, {
+        const paypalRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${encodeURIComponent(paypal_subscription_id)}`, {
           headers: { 'Authorization': `Bearer ${accessToken}` },
         });
 
         if (!paypalRes.ok) {
           const errText = await paypalRes.text();
-          res.status(400).json({ 
-            error: `PayPal API rejected subscription verification (${paypalRes.status}): ${errText}`,
+          console.error('[PayPal] Verification rejected:', paypalRes.status, errText);
+          res.status(400).json({
+            error: 'PayPal could not verify this subscription. Please confirm approval and try again.',
             code: 'PAYPAL_VERIFICATION_REJECTED',
           });
           return;
@@ -797,9 +1002,8 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
 
         const ppSub = await paypalRes.json();
 
-        // Handle PayPal status lifecycle properly
         if (ppSub.status === 'APPROVAL_PENDING') {
-          res.status(400).json({ 
+          res.status(400).json({
             error: 'This PayPal subscription is currently pending approval. Please approve the subscription on the PayPal authorization page.',
             status: 'APPROVAL_PENDING',
           });
@@ -807,7 +1011,7 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
         }
 
         if (['SUSPENDED', 'CANCELLED', 'EXPIRED'].includes(ppSub.status)) {
-          res.status(400).json({ 
+          res.status(400).json({
             error: `Subscription cannot be activated because its PayPal status is ${ppSub.status}.`,
             status: ppSub.status,
           });
@@ -816,14 +1020,13 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
 
         const validStatuses = ['ACTIVE', 'APPROVED'];
         if (!validStatuses.includes(ppSub.status)) {
-          res.status(400).json({ 
+          res.status(400).json({
             error: `PayPal subscription status is not active (Status: ${ppSub.status}).`,
             status: ppSub.status,
           });
           return;
         }
 
-        // Read next billing time directly from PayPal billing info
         if (ppSub.billing_info?.next_billing_time) {
           calculatedExpiryDate = new Date(ppSub.billing_info.next_billing_time);
         }
@@ -848,12 +1051,11 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
     }
 
     const subId = razorpay_subscription_id || paypal_subscription_id || `sub_${provider}_${Date.now()}`;
+    const startDateYmd = startDate.toISOString().split('T')[0];
+    const expiryDateYmd = calculatedExpiryDate.toISOString().split('T')[0];
 
-    // Cryptographic proof of entitlement from the server
-    const entitlementSignature = crypto
-      .createHmac('sha256', SERVER_INTEGRITY_SECRET)
-      .update(`${subId}|${planCode}|${calculatedExpiryDate.toISOString()}|active`)
-      .digest('hex');
+    // Canonical cryptographic proof of entitlement from the server
+    const entitlementSignature = signEntitlement(subId, planCode, expiryDateYmd, 'active');
 
     const subscription = {
       subscriptionId: subId,
@@ -863,8 +1065,8 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
       amount: expectedAmount,
       interval: expectedInterval,
       status: 'active' as const,
-      startDate: startDate.toISOString().split('T')[0],
-      expiryDate: calculatedExpiryDate.toISOString().split('T')[0],
+      startDate: startDateYmd,
+      expiryDate: expiryDateYmd,
       provider: (provider || 'sandbox') as 'razorpay' | 'paypal' | 'sandbox',
       signature: entitlementSignature,
     };
@@ -877,87 +1079,69 @@ app.post('/api/billing/verify-payment', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error verifying payment:', error);
-    res.status(500).json({ error: error.message || 'Server error while verifying payment' });
+    res.status(500).json({ error: 'Server error while verifying payment.' });
   }
 });
 
 /**
  * POST /api/billing/check-subscription-status
  * Webhook-free status verification on demand:
- * Directly contacts Razorpay or PayPal REST API to check current subscription standing.
+ * Directly contacts Razorpay or PayPal REST API to check current subscription standing,
+ * even if the server restarted and in-memory cache was cleared.
  */
 app.post('/api/billing/check-subscription-status', async (req: Request, res: Response) => {
-  const { subscriptionId } = req.body;
-  if (!subscriptionId) {
+  const { subscriptionId, provider } = req.body;
+  if (!subscriptionId || typeof subscriptionId !== 'string') {
     res.status(400).json({ error: 'Missing subscriptionId' });
     return;
   }
 
-  const existing = activeSubscriptionsStore.get(subscriptionId);
+  const trimmedId = subscriptionId.trim();
 
-  // If live PayPal subscription, query PayPal directly
-  if (existing?.provider === 'paypal' && process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
-    try {
-      const accessToken = await getPayPalAccessToken();
-      if (accessToken) {
-        const ppRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${subscriptionId}`, {
-          headers: { 'Authorization': `Bearer ${accessToken}` },
-        });
-        if (ppRes.ok) {
-          const ppData = await ppRes.json();
-          const isActive = ppData.status === 'ACTIVE' || ppData.status === 'APPROVED';
-          existing.status = isActive ? 'active' : 'cancelled';
-          if (ppData.billing_info?.next_billing_time) {
-            existing.expiryDate = new Date(ppData.billing_info.next_billing_time).toISOString().split('T')[0];
-          }
-          activeSubscriptionsStore.set(subscriptionId, existing);
-          res.json({ success: true, subscription: existing, providerStatus: ppData.status });
-          return;
-        }
-      }
-    } catch (err) {
-      console.warn('[PayPal] Status check error:', err);
-    }
+  if (isProd && isTestSubscriptionId(trimmedId)) {
+    res.status(403).json({ error: 'Test subscriptions are not valid in production.', status: 'expired' });
+    return;
   }
 
-  // If live Razorpay subscription, query Razorpay directly
-  if (existing?.provider === 'razorpay' && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-    try {
-      const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
-      const rzpRes = await fetch(`https://api.razorpay.com/v1/subscriptions/${subscriptionId}`, {
-        headers: { 'Authorization': `Basic ${auth}` },
-      });
-      if (rzpRes.ok) {
-        const rzpData = await rzpRes.json();
-        const isActive = rzpData.status === 'active' || rzpData.status === 'authenticated';
-        existing.status = isActive ? 'active' : 'cancelled';
-        if (rzpData.current_end) {
-          existing.expiryDate = new Date(rzpData.current_end * 1000).toISOString().split('T')[0];
-        }
-        activeSubscriptionsStore.set(subscriptionId, existing);
-        res.json({ success: true, subscription: existing, providerStatus: rzpData.status });
-        return;
-      }
-    } catch (err) {
-      console.warn('[Razorpay] Status check error:', err);
-    }
+  const existing = activeSubscriptionsStore.get(trimmedId);
+  const hintProvider =
+    provider === 'paypal' || provider === 'razorpay'
+      ? provider
+      : existing?.provider === 'paypal' || existing?.provider === 'razorpay'
+      ? existing.provider
+      : undefined;
+
+  // Query live payment provider directly first when applicable
+  const liveLookup = await fetchLiveSubscriptionFromProvider(trimmedId, hintProvider);
+  if (liveLookup) {
+    res.json({
+      success: true,
+      subscription: liveLookup.subscription,
+      providerStatus: liveLookup.providerStatus,
+    });
+    return;
   }
 
-  // Return cached state
+  // Return cached state (for development sandbox/test records or if provider API temporarily unreachable)
   if (existing) {
     res.json({ success: true, subscription: existing });
     return;
   }
 
-  res.status(404).json({ error: 'Subscription not found in active records', status: 'expired' });
+  res.status(404).json({ error: 'Subscription not found in active records.', status: 'expired' });
 });
 
 /**
  * POST /api/billing/dev-set-plan
  * Development-only test mechanism allowing verification of both Free and Pro states.
- * Generates verified test signatures or clears entitlement cleanly.
+ * Strictly blocked in production environments.
  */
 app.post('/api/billing/dev-set-plan', (req: Request, res: Response) => {
+  if (isProd) {
+    res.status(403).json({ error: 'Development test endpoints are disabled in production.' });
+    return;
+  }
+
   const { plan, country } = req.body;
   const isIndia = country === 'IN' || country === 'India';
   const targetPlan = String(plan || 'FREE').toUpperCase();
@@ -984,11 +1168,10 @@ app.post('/api/billing/dev-set-plan', (req: Request, res: Response) => {
   const startDate = new Date();
   const expiryDate = new Date();
   expiryDate.setDate(expiryDate.getDate() + (isYearly ? 365 : 30));
+  const startDateYmd = startDate.toISOString().split('T')[0];
+  const expiryDateYmd = expiryDate.toISOString().split('T')[0];
 
-  const signature = crypto
-    .createHmac('sha256', SERVER_INTEGRITY_SECRET)
-    .update(`${subId}|${planCode}|${expiryDate.toISOString()}|active`)
-    .digest('hex');
+  const signature = signEntitlement(subId, planCode, expiryDateYmd, 'active');
 
   const subscription = {
     subscriptionId: subId,
@@ -998,8 +1181,8 @@ app.post('/api/billing/dev-set-plan', (req: Request, res: Response) => {
     amount,
     interval,
     status: 'active' as const,
-    startDate: startDate.toISOString().split('T')[0],
-    expiryDate: expiryDate.toISOString().split('T')[0],
+    startDate: startDateYmd,
+    expiryDate: expiryDateYmd,
     provider: 'sandbox' as const,
     signature,
   };
@@ -1017,98 +1200,132 @@ app.post('/api/billing/dev-set-plan', (req: Request, res: Response) => {
 
 /**
  * POST /api/billing/cancel-subscription
- * Cancels recurring billing at the end of the paid period.
+ * Cancels recurring billing at the end of the paid period via Razorpay or PayPal.
  */
 app.post('/api/billing/cancel-subscription', async (req: Request, res: Response) => {
-  const { subscriptionId } = req.body;
-  if (!subscriptionId) {
+  const { subscriptionId, provider } = req.body;
+  if (!subscriptionId || typeof subscriptionId !== 'string') {
     res.status(400).json({ error: 'Missing subscriptionId' });
     return;
   }
 
-  const existing = activeSubscriptionsStore.get(subscriptionId);
-  if (existing) {
-    existing.cancelAtPeriodEnd = true;
-    activeSubscriptionsStore.set(subscriptionId, existing);
+  const trimmedId = subscriptionId.trim();
+  const existing = activeSubscriptionsStore.get(trimmedId);
+  const resolvedProvider =
+    existing?.provider ||
+    (provider === 'paypal' || provider === 'razorpay' ? provider : undefined) ||
+    (trimmedId.startsWith('I-') ? 'paypal' : trimmedId.startsWith('sub_') && !isTestSubscriptionId(trimmedId) ? 'razorpay' : 'sandbox');
 
-    // If live PayPal subscription, notify PayPal of cancellation
-    if (existing.provider === 'paypal' && process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
-      try {
-        const accessToken = await getPayPalAccessToken();
-        if (accessToken) {
-          await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${subscriptionId}/cancel`, {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ reason: 'Customer requested cancellation at period end.' }),
-          });
-        }
-      } catch (err) {
-        console.warn('Failed to notify PayPal of cancellation:', err);
-      }
-    }
+  let providerCancelled = false;
 
-    // If live Razorpay subscription, notify Razorpay to cancel at cycle end
-    if (existing.provider === 'razorpay' && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-      try {
-        const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
-        await fetch(`https://api.razorpay.com/v1/subscriptions/${subscriptionId}/cancel`, {
+  if (resolvedProvider === 'paypal' && process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET) {
+    try {
+      const accessToken = await getPayPalAccessToken();
+      if (accessToken) {
+        const ppRes = await fetch(`${getPayPalBaseUrl()}/v1/billing/subscriptions/${encodeURIComponent(trimmedId)}/cancel`, {
           method: 'POST',
           headers: {
-            'Authorization': `Basic ${auth}`,
+            'Authorization': `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ cancel_at_cycle_end: 1 }),
+          body: JSON.stringify({ reason: 'Customer requested cancellation at period end.' }),
         });
-      } catch (err) {
-        console.warn('Failed to notify Razorpay of cancellation:', err);
+        providerCancelled = ppRes.ok || ppRes.status === 204;
       }
+    } catch (err) {
+      console.warn('[PayPal] Failed to notify PayPal of cancellation:', err);
     }
+  } else if (resolvedProvider === 'razorpay' && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+    try {
+      const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+      const rzpRes = await fetch(`https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(trimmedId)}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Basic ${auth}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ cancel_at_cycle_end: 1 }),
+      });
+      providerCancelled = rzpRes.ok;
+    } catch (err) {
+      console.warn('[Razorpay] Failed to notify Razorpay of cancellation:', err);
+    }
+  }
 
+  if (existing) {
+    existing.cancelAtPeriodEnd = true;
+    activeSubscriptionsStore.set(trimmedId, existing);
     res.json({
       success: true,
       cancelAtPeriodEnd: true,
       expiryDate: existing.expiryDate,
-      message: 'Subscription renewal has been cancelled. Pro features will remain active until the end of your billing cycle.',
+      providerCancelled,
+      message: 'Subscription renewal has been cancelled. Pro features remain active until the end of your current billing cycle.',
     });
     return;
   }
 
-  res.json({
-    success: true,
-    cancelAtPeriodEnd: true,
-    message: 'Subscription set to cancel at period end.',
+  if (providerCancelled) {
+    res.json({
+      success: true,
+      cancelAtPeriodEnd: true,
+      providerCancelled: true,
+      message: 'Subscription renewal has been cancelled with your payment provider.',
+    });
+    return;
+  }
+
+  res.status(404).json({
+    error: 'Could not locate or cancel this subscription with the payment provider. You can also manage or cancel your subscription directly in your Razorpay or PayPal account.',
   });
 });
 
 /**
  * POST /api/billing/recover-subscription
- * Allows users to restore their entitlement if browser cache was cleared.
+ * Allows users to restore their verified entitlement using their Subscription ID.
+ * Queries Razorpay or PayPal directly if not found in server memory.
  */
-app.post('/api/billing/recover-subscription', (req: Request, res: Response) => {
+app.post('/api/billing/recover-subscription', async (req: Request, res: Response) => {
   const { identifier } = req.body;
-  if (!identifier) {
-    res.status(400).json({ error: 'Identifier required (subscription ID or email)' });
+  if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
+    res.status(400).json({ error: 'Please enter a valid Subscription ID (e.g., Razorpay sub_... or PayPal I-...).' });
     return;
   }
 
-  const sub = activeSubscriptionsStore.get(identifier.trim());
-  if (sub) {
-    res.json({ success: true, subscription: sub });
+  const trimmed = identifier.trim();
+
+  if (isProd && isTestSubscriptionId(trimmed)) {
+    res.status(403).json({ error: 'Test subscription IDs cannot be restored in production.' });
     return;
   }
 
-  // Look up by email
-  for (const item of activeSubscriptionsStore.values()) {
-    if (item.customerEmail && item.customerEmail.toLowerCase() === identifier.trim().toLowerCase()) {
-      res.json({ success: true, subscription: item });
+  // 1. Check direct live provider lookup for Razorpay / PayPal Subscription IDs
+  if (trimmed.startsWith('I-') || (trimmed.startsWith('sub_') && !isTestSubscriptionId(trimmed))) {
+    const liveLookup = await fetchLiveSubscriptionFromProvider(trimmed);
+    if (liveLookup && liveLookup.subscription.status === 'active') {
+      res.json({ success: true, subscription: liveLookup.subscription });
       return;
     }
   }
 
-  res.status(404).json({ error: 'No active subscription found for this identifier' });
+  // 2. Check active in-memory cache by exact Subscription ID
+  const sub = activeSubscriptionsStore.get(trimmed);
+  if (sub && sub.status === 'active') {
+    res.json({ success: true, subscription: sub });
+    return;
+  }
+
+  // In development only, allow email lookup in local test cache
+  if (!isProd && trimmed.includes('@')) {
+    for (const item of activeSubscriptionsStore.values()) {
+      if (item.customerEmail && item.customerEmail.toLowerCase() === trimmed.toLowerCase() && item.status === 'active') {
+        res.json({ success: true, subscription: item });
+        return;
+      }
+    }
+  }
+
+  res.status(404).json({ error: 'No active subscription was found for this Subscription ID. Please verify the ID from your Razorpay or PayPal receipt.' });
 });
 
 // ==========================================

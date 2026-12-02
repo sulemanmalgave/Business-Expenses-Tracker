@@ -20,7 +20,9 @@ import {
   AlertTriangle,
   ArrowRight,
   Lock,
-  KeyRound
+  KeyRound,
+  FileText,
+  X
 } from 'lucide-react';
 import { Category, UserProfile } from '../types';
 import { DEFAULT_CURRENCIES } from '../utils/financeUtils';
@@ -76,6 +78,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
   const [entityToDelete, setEntityToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
+  const [newBusinessName, setNewBusinessName] = useState('');
 
   useEffect(() => {
     const raw = localStorage.getItem('finance_app_last_backup');
@@ -128,6 +132,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateProfile({
+      ...profile,
       businessName: businessName.trim() || 'Business Workspace',
       ownerName: ownerName.trim() || 'Finance Manager',
       email: email.trim() || 'finance@business.local',
@@ -143,6 +148,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => {
       setSaveSuccess(false);
     }, 3000);
+  };
+
+  const handleCreateBusinessSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newBusinessName.trim();
+    if (!trimmed) return;
+    onCreateBusiness?.(trimmed);
+    setNewBusinessName('');
+    setShowAddBusinessModal(false);
   };
 
   const handleAddCategory = (e: React.FormEvent) => {
@@ -171,7 +185,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Left Column: Business Profile Form */}
         <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl p-5 shadow-sm lg:col-span-7">
           <div className="border-b border-slate-100 dark:border-slate-800/60 pb-3 mb-4">
-            <h3 className="text-sm font-bold text-slate-850 dark:text-slate-150">
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
               Business Profile & Preferences
             </h3>
             <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
@@ -192,7 +206,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
                   placeholder="My Small Business / Freelance Studio"
-                  className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
+                  className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -210,7 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
                     placeholder="e.g. Rahul Sharma"
-                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
+                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -226,7 +240,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="finance@mybusiness.com"
-                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
+                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -243,7 +257,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <select
                     value={currency}
                     onChange={(e) => setCurrency(e.target.value)}
-                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-855 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto"
+                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto"
                   >
                     {DEFAULT_CURRENCIES.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -266,7 +280,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={taxRate}
                     onChange={(e) => setTaxRate(e.target.value)}
                     placeholder="15"
-                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
+                    className="w-full pl-10 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -281,7 +295,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={businessType}
                   onChange={(e) => setBusinessType(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
                 >
                   <option value="Retail Store">Retail Store</option>
                   <option value="Freelancer">Freelancer</option>
@@ -299,7 +313,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={financialYearStart}
                   onChange={(e) => setFinancialYearStart(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
                 >
                   {['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map(m => (
                     <option key={m} value={m}>{m}</option>
@@ -317,7 +331,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={dateFormatPreference}
                   onChange={(e) => setDateFormatPreference(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
                 >
                   <option value="YYYY-MM-DD">YYYY-MM-DD (e.g. 2026-06-10)</option>
                   <option value="DD-MM-YYYY">DD-MM-YYYY (e.g. 10-06-2026)</option>
@@ -332,7 +346,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={numberFormatPreference}
                   onChange={(e) => setNumberFormatPreference(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-850 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
                 >
                   <option value="en-US">1,234.56 – Standard (en-US)</option>
                   <option value="de-DE">1.234,56 – European Dot (de-DE)</option>
@@ -367,7 +381,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/60 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-850 dark:text-slate-150">
+                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
                   Theme Appearance
                 </h3>
                 <p className="text-[10px] text-slate-400">Set layout brightness level</p>
@@ -394,7 +408,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* Box 2: Custom Category taxonomy additions */}
           <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-850 dark:text-slate-150">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
                 Taxonomy Definitions
               </h3>
               <p className="text-[10px] text-slate-400">
@@ -411,13 +425,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder="E.g. Affidavits, Outstation"
                   value={newCatName}
                   onChange={(e) => setNewCatName(e.target.value)}
-                  className="sm:col-span-6 px-3 py-1.5 bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-850 dark:text-slate-100"
+                  className="sm:col-span-6 px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                 />
 
                 <select
                   value={newCatType}
                   onChange={(e) => setNewCatType(e.target.value as 'income' | 'expense')}
-                  className="sm:col-span-4 px-2 py-1.5 bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800 rounded-xl text-xs outline-none text-slate-705 dark:text-slate-200 pointer-events-auto"
+                  className="sm:col-span-4 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-200 pointer-events-auto"
                 >
                   <option value="expense">Expense</option>
                   <option value="income">Income</option>
@@ -433,7 +447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </form>
 
             {/* Custom Categories Active list */}
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/65">
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/60">
               <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
                 Active Custom Taxonomies ({customCategories.length})
               </span>
@@ -442,7 +456,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {customCategories.map((c) => (
                   <div
                     key={c.id}
-                    className="flex items-center justify-between p-1.5 px-2 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-100 dark:border-slate-800/60"
+                    className="flex items-center justify-between p-1.5 px-2 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700/60"
                   >
                     <div className="flex items-center space-x-2.5">
                       <span
@@ -474,7 +488,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {customCategories.length === 0 && (
                   <div className="flex flex-col items-center justify-center py-6 text-slate-400">
-                    <FolderLock className="w-5 h-5 text-slate-350 dark:text-slate-600 mb-1" />
+                    <FolderLock className="w-5 h-5 text-slate-300 dark:text-slate-600 mb-1" />
                     <span className="text-[10px]">No custom categories added yet.</span>
                   </div>
                 )}
@@ -580,27 +594,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <span>Data Ownership & Local Storage</span>
+                <span>Data Ownership, Privacy &amp; Local Storage</span>
                 <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                  100% Offline-First
+                  Local Storage (IndexedDB)
                 </span>
               </h3>
               <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                Transparent disclosure of local storage mechanisms, privacy guarantees, and backup status.
+                How your bookkeeping records are stored locally and when optional subscription data is processed externally.
               </p>
             </div>
           </div>
 
           {onNavigateTab && (
-            <button
-              type="button"
-              onClick={() => onNavigateTab('backup')}
-              className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 self-start sm:self-center transition-colors pointer-events-auto"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Backups & Export</span>
-              <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              <button
+                type="button"
+                onClick={() => onNavigateTab('privacy')}
+                className="px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors pointer-events-auto"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Privacy Policy</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('backup')}
+                className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors pointer-events-auto"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Backups &amp; Export</span>
+                <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
+              </button>
+            </div>
           )}
         </div>
 
@@ -608,20 +632,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="p-3.5 bg-slate-50 dark:bg-slate-800/30 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-1">
             <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
               <HardDrive className="w-4 h-4 text-indigo-500" />
-              <span>Device-Only Storage</span>
+              <span>Local Device Storage</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Your ledger, receipts, invoices, and settings are saved securely on your device using IndexedDB with persistent storage.
+              Your ledger transactions, clients, categories, recurring bills, invoices, and receipt files are stored locally in browser IndexedDB and localStorage. Browser storage is not permanent and can be cleared by OS/browser resets.
             </p>
           </div>
 
           <div className="p-3.5 bg-slate-50 dark:bg-slate-800/30 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-1">
             <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Zero Silent Cloud Uploads</span>
+              <span>Optional Pro Billing Network</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              No financial data, invoices, or customer details are ever uploaded to external cloud servers. You retain full ownership.
+              Bookkeeping records are not uploaded to remote servers. If you purchase, verify, or cancel a Pro subscription, billing metadata is processed via our billing server and Razorpay (India) or PayPal (outside India).
             </p>
           </div>
 
@@ -634,7 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {lastBackupTime ? lastBackupTime : 'No backup exported yet'}
             </p>
             <p className="text-[10px] text-slate-400 leading-tight">
-              Export regular JSON backups to protect against browser cache clearing or device changes.
+              Export regular JSON backups to protect against browser data clearing, uninstalls, or device replacement.
             </p>
           </div>
         </div>
@@ -644,7 +668,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl p-5 shadow-sm mt-5">
         <div className="border-b border-slate-100 dark:border-slate-800/60 pb-3 mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-slate-850 dark:text-slate-150 flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Building className="w-4 h-4 text-indigo-500" />
               <span>Multiple Business Profiles</span>
               {!isPremium && (
@@ -666,17 +690,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onUpgradeTrigger?.('Managing multiple separate company ledgers is a Pro feature.');
                 return;
               }
-              const name = prompt('Enter new business workspace name:');
-              if (name && name.trim()) {
-                onCreateBusiness?.(name.trim());
-              }
+              setNewBusinessName('');
+              setShowAddBusinessModal(true);
             }}
-            className="px-2.5 py-1.5 bg-indigo-650 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 self-start sm:self-center transition-colors pointer-events-auto shadow-sm"
+            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 self-start sm:self-center transition-colors pointer-events-auto shadow-sm"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Business</span>
             {!isPremium && (
-              <span className="text-[8px] font-black uppercase tracking-wider px-1 py-0.2 rounded bg-indigo-800 text-indigo-100">
+              <span className="text-[8px] font-black uppercase tracking-wider px-1 py-0.5 rounded bg-indigo-800 text-indigo-100">
                 PRO
               </span>
             )}
@@ -692,8 +714,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => onSwitchBusiness?.(biz.id)}
                 className={`p-3 rounded-2xl border text-left cursor-pointer transition-all flex flex-col justify-between h-24 ${
                   isActive
-                    ? 'bg-indigo-650 border-indigo-700 text-white shadow-md shadow-indigo-600/10'
-                    : 'bg-slate-50 dark:bg-slate-800/20 border-slate-150 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/40 text-slate-700 dark:text-slate-350'
+                    ? 'bg-indigo-600 border-indigo-700 text-white shadow-md shadow-indigo-600/10'
+                    : 'bg-slate-50 dark:bg-slate-800/20 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/40 text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <div>
@@ -709,7 +731,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className={`text-[10px] mt-1 block ${isActive ? 'text-indigo-100' : 'text-slate-450'}`}>
+                  <span className={`text-[10px] mt-1 block ${isActive ? 'text-indigo-100' : 'text-slate-400'}`}>
                     ID: {biz.id}
                   </span>
                 </div>
@@ -721,7 +743,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       e.stopPropagation();
                       setEntityToDelete({ id: biz.id, name: biz.name });
                     }}
-                    className={`text-[10px] hover:text-rose-500 font-bold self-end flex items-center gap-1 mt-2 text-slate-550`}
+                    className="text-[10px] hover:text-rose-500 font-bold self-end flex items-center gap-1 mt-2 text-slate-500"
                   >
                     <Trash2 className="w-3 h-3 text-rose-500" />
                     <span>Delete</span>
@@ -732,6 +754,74 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           })}
         </div>
       </div>
+
+      {/* In-App Modal for adding a new business workspace */}
+      <AnimatePresence>
+        {showAddBusinessModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-2xl">
+                    <Building className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">New Business Workspace</h3>
+                    <p className="text-xs text-slate-500">Create an independent local ledger.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddBusinessModal(false)}
+                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateBusinessSubmit} className="space-y-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Workspace / Company Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    maxLength={80}
+                    value={newBusinessName}
+                    onChange={(e) => setNewBusinessName(e.target.value)}
+                    placeholder="e.g. Northwind Consulting LLC"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddBusinessModal(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newBusinessName.trim()}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white shadow-sm transition-colors"
+                  >
+                    Create Workspace
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* In-App Confirmation Modal for deleting business workspace */}
       <AnimatePresence>

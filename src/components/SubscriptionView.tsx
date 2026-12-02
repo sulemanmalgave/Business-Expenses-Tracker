@@ -78,7 +78,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     if (!profile.subscriptionId) return;
     try {
       setIsSyncing(true);
-      const res = await checkSubscriptionStatusOnServer(profile.subscriptionId);
+      const res = await checkSubscriptionStatusOnServer(profile.subscriptionId, profile.subscriptionProvider);
       if (res.success && res.subscription) {
         onUpdateProfile({
           ...profile,
@@ -122,7 +122,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     try {
       setIsCancelling(true);
       if (profile.subscriptionId) {
-        await cancelSubscriptionOnServer(profile.subscriptionId);
+        await cancelSubscriptionOnServer(profile.subscriptionId, profile.subscriptionProvider);
       }
       onUpdateProfile({
         ...profile,
@@ -295,8 +295,8 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {isPro
-                ? `Subscription active via ${profile.subscriptionProvider === 'razorpay' ? 'Razorpay India' : 'PayPal Global'}. Recurring renewal managed securely.`
-                : 'You are on the Free Starter Plan. Complete income & expense tracking, client directory, and 100% offline-first storage.'}
+                ? `Subscription active via ${profile.subscriptionProvider === 'razorpay' ? 'Razorpay (India)' : 'PayPal (International)'}. Recurring billing is managed by the payment provider.`
+                : 'You are on the Free Starter Plan with local on-device storage (IndexedDB) and always-free CSV/JSON export.'}
             </p>
             {profile.subscriptionId && (
               <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 font-bold block mt-1">
@@ -434,17 +434,18 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
         </div>
       </div>
 
-      {/* DEVELOPER ENTITLEMENT TEST SUITE CONTROLLER */}
+      {/* DEVELOPER ENTITLEMENT TEST SUITE CONTROLLER (DEV ONLY — STRIPPED FROM PRODUCTION BUNDLES) */}
+      {import.meta.env.DEV && (
       <div className="p-4 bg-slate-900/60 dark:bg-slate-900/80 border border-slate-700/60 rounded-3xl text-xs space-y-3 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0" />
             <span className="font-bold text-slate-200">Developer Entitlement Testing Suite</span>
           </div>
-          <span className="text-[10.5px] text-slate-400 font-mono">Verified Free vs Pro Access Simulator</span>
+          <span className="text-[10.5px] text-slate-400 font-mono">Development Mode Only</span>
         </div>
         <p className="text-[11px] text-slate-400 leading-relaxed">
-          Simulate how the entire application behaves as a Free user vs an active Pro subscriber across Analytics, Statements, Quota limiters, and the Header Badge.
+          Simulate how the application behaves as a Free user vs an active Pro subscriber across Analytics, Statements, Quota limiters, and the Header Badge. Hidden automatically in production builds.
         </p>
         <div className="flex flex-wrap gap-2 pt-1">
           <button
@@ -467,7 +468,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             onClick={async () => {
               const res = await setDevTestPlan('PRO_MONTHLY', selectedCountry);
               onUpdateProfile({ ...profile, ...res.profileUpdates });
-              setBannerMessage({ type: 'success', text: 'Switched to Verified Pro Monthly (Test Mode). All Pro features unlocked.' });
+              setBannerMessage({ type: 'success', text: 'Switched to Pro Monthly (Dev Test Mode). All Pro features unlocked.' });
             }}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all pointer-events-auto ${
               isPro && profile.subscriptionPlan === 'pro_monthly'
@@ -482,7 +483,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             onClick={async () => {
               const res = await setDevTestPlan('PRO_YEARLY', selectedCountry);
               onUpdateProfile({ ...profile, ...res.profileUpdates });
-              setBannerMessage({ type: 'success', text: 'Switched to Verified Pro Yearly (Test Mode). All Pro features unlocked.' });
+              setBannerMessage({ type: 'success', text: 'Switched to Pro Yearly (Dev Test Mode). All Pro features unlocked.' });
             }}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all pointer-events-auto ${
               isPro && profile.subscriptionPlan === 'pro_yearly'
@@ -494,6 +495,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* PRICING CARDS: 3 PLANS (FREE, PRO MONTHLY, PRO YEARLY) */}
       <div className="space-y-4">
@@ -526,14 +528,14 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl text-[11px] text-slate-500 font-medium">
-                100% free offline bookkeeping with permanent device storage.
+                Free core bookkeeping stored locally on your device. Export JSON/CSV backups regularly.
               </div>
 
-              {/* Feature highlights: Exactly the 8 free items */}
-              <ul className="space-y-2 text-xs text-slate-650 dark:text-slate-300">
+              {/* Feature highlights */}
+              <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>Income & expense tracking</span>
+                  <span>Income &amp; expense tracking</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -553,11 +555,11 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>Standard invoices (up to 3 invoices)</span>
+                  <span>Standard invoices (up to {FREE_LIMITS.invoices} invoices)</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>Transaction history (up to 50 entries)</span>
+                  <span>Transaction history (up to {FREE_LIMITS.transactions} entries)</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -603,7 +605,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
               </div>
 
               {/* Feature highlights: Exactly the Pro items */}
-              <ul className="space-y-2 text-xs text-slate-650 dark:text-slate-300">
+              <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                   <span className="font-semibold">All Free Plan features included</span>
@@ -687,7 +689,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
               </div>
 
               {/* Feature highlights */}
-              <ul className="space-y-2 text-xs text-slate-650 dark:text-slate-300">
+              <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                   <span className="font-bold">Everything included in Pro Monthly</span>
@@ -764,8 +766,8 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
               </tr>
               <tr>
                 <td className="py-3 px-4 font-semibold">Client Management System</td>
-                <td className="py-3 px-4 text-emerald-600 font-semibold">Included (Full Directory)</td>
-                <td className="py-3 px-4 text-emerald-600 font-bold">Included + Profitability Tracking</td>
+                <td className="py-3 px-4 text-slate-600 dark:text-slate-400">Up to {FREE_LIMITS.clients} clients</td>
+                <td className="py-3 px-4 text-emerald-600 font-bold">Unlimited + Profitability Tracking</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-semibold">Full CSV Export (Data Portability)</td>
@@ -773,13 +775,13 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
                 <td className="py-3 px-4 text-emerald-600 font-bold">Always Free (Never Paywalled)</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-semibold">Manual JSON Backup & Restore</td>
+                <td className="py-3 px-4 font-semibold">Manual JSON Backup &amp; Restore</td>
                 <td className="py-3 px-4 text-emerald-600 font-bold">Always Free (Never Paywalled)</td>
                 <td className="py-3 px-4 text-emerald-600 font-bold">Always Free (Never Paywalled)</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-semibold">Transaction Ledger Entries</td>
-                <td className="py-3 px-4 text-slate-600 dark:text-slate-400">Up to 500 records</td>
+                <td className="py-3 px-4 text-slate-600 dark:text-slate-400">Up to {FREE_LIMITS.transactions} records</td>
                 <td className="py-3 px-4 text-emerald-600 dark:text-emerald-400 font-bold">Unlimited</td>
               </tr>
               <tr>
@@ -822,12 +824,23 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
         </div>
       </div>
 
-      {/* Return to Dashboard and Safety Note */}
+      {/* Return to Dashboard and Privacy / Storage Note */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-5 bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 rounded-3xl text-xs">
-        <div className="flex items-center gap-2 text-slate-500">
-          <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0" />
-          <span>
-            <strong className="text-slate-800 dark:text-slate-200">Data Preservation Guarantee:</strong> All financial entries, clients, invoices, and backups are permanently stored on your device and will never be deleted or held hostage.
+        <div className="flex items-start gap-2.5 text-slate-600 dark:text-slate-400">
+          <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
+          <span className="leading-relaxed">
+            <strong className="text-slate-800 dark:text-slate-200">Data Portability &amp; Billing Privacy:</strong> Your bookkeeping records remain stored locally on your device and can be exported to CSV or JSON at any time, even if you cancel Pro. Payments are processed by{' '}
+            <a href="https://razorpay.com/privacy-policy/" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">Razorpay</a> (India) or{' '}
+            <a href="https://www.paypal.com/in/legalhub/paypal/privacy-full" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">PayPal</a> (outside India).{' '}
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('privacy')}
+                className="text-blue-600 dark:text-blue-400 underline font-semibold pointer-events-auto"
+              >
+                Read Privacy Policy
+              </button>
+            )}
           </span>
         </div>
         {onNavigateTab && (
@@ -894,10 +907,10 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/60 space-y-1 text-[11px] text-slate-500">
               <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-300">
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                <span>Zero Data Loss Guarantee</span>
+                <span>Your Local Records Remain Accessible</span>
               </div>
               <p>
-                All your recorded transactions, clients, categories, invoices, and backups are permanently safe. You will never lose access to your financial history.
+                Cancelling renewal stops future billing without removing your locally stored transactions, clients, categories, or invoices. You can export CSV and JSON backups at any time.
               </p>
             </div>
 
@@ -938,19 +951,19 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             <div>
               <h3 className="font-bold text-lg text-slate-900 dark:text-white">Restore Previous Subscription</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Enter your subscription ID or billing email address to retrieve your active license.
+                Enter your Razorpay (<code className="font-mono">sub_...</code>) or PayPal (<code className="font-mono">I-...</code>) Subscription ID from your payment confirmation receipt to verify and restore your active Pro plan.
               </p>
             </div>
 
             <form onSubmit={handleRecover} className="space-y-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                  Subscription ID or Billing Email
+                  Subscription ID
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. sub_123456 or user@business.com"
+                  placeholder="e.g. sub_AbCdEf123456 or I-BW452GLLEP1G"
                   value={recoveryIdentifier}
                   onChange={(e) => setRecoveryIdentifier(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-200"

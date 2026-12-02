@@ -29,53 +29,57 @@ export const TermsOfServiceView: React.FC<TermsOfServiceViewProps> = ({ onBack }
             <h1 className="text-2xl font-black text-slate-900 dark:text-white leading-tight">Terms of Service</h1>
           </div>
         </div>
-        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">Last Updated June 2026 • Version 1.1.0</p>
+        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">Last Updated November 19, 2026 • Version 1.2.0</p>
       </header>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 md:p-8 space-y-6 shadow-sm">
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <FileText className="w-5 h-5 text-indigo-500" />
-            <span>1. Acceptance of Sandboxed Usage Conditions</span>
+            <span>1. Acceptance of Terms</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            By installing or launching <strong>Business Expense Tracker</strong> (accessible via our Web URL, Progressive Web App install prompt, or the Microsoft Store app package installer), you explicitly agree to these Terms of Service. If you do not accept these provisions, you must immediately uninstall the applet and clear your browser cache.
+            By installing or using <strong>Business Expense Tracker – Small Business</strong> (via web browser, Progressive Web App, or Microsoft Store package), you agree to these Terms of Service. If you do not agree, stop using the application and remove it from your device.
           </p>
         </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Key className="w-5 h-5 text-indigo-500" />
-            <span>2. Provisioning and Tier Boundaries</span>
+            <span>2. Plans, Quotas, and Recurring Subscriptions</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            The applet provides a dual-tiered finance management model. Under the Free Plan, you are granted a non-exclusive license to track and store up to 500 transaction cards inside your client-side sandbox.
+            The Free Starter Plan includes core income and expense tracking for up to <strong>50 transactions</strong>, <strong>5 client profiles</strong>, <strong>3 invoices</strong>, and <strong>1 recurring bill</strong>, along with always-free CSV export and JSON backup/restore.
           </p>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            To lift this storage cap and unlock Premium capabilities (e.g., unlimited ledger cards, PDF exports, custom receipt image attachments, advanced BI charts, and multiple independent company sandbox configurations), you must acquire an active monthly or yearly pro subscription. All processing is securely and transiently managed.
+            Optional <strong>Pro Monthly</strong> and <strong>Pro Yearly</strong> recurring subscriptions unlock unlimited records, advanced analytics, printable PDF statements, receipt attachments, and multiple business workspaces. Subscriptions in India are billed in INR via{' '}
+            <a href="https://razorpay.com/privacy-policy/" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">Razorpay</a>{' '}
+            (₹199/month or ₹1,999/year). Subscriptions outside India are billed in USD via{' '}
+            <a href="https://www.paypal.com/in/legalhub/paypal/privacy-full" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">PayPal</a>{' '}
+            ($2.99/month or $29.99/year). Subscriptions renew automatically until cancelled through the Subscription page or directly with the payment provider. Resetting or uninstalling the app on your device does not cancel an active subscription.
           </p>
         </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-            <span>3. No Storage Archival Guarantee</span>
+            <span>3. Local Storage and User Backups</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Because All your database matrices exist locally on your browser context, the ultimate longevity of your data depends completely on your client machine's cache health. It is your sole responsibility to conduct regular export dumps (JSON / CSV tables) to guard against browser state corruption, device loss, or operating system reinstalls.
+            Bookkeeping records are stored locally in your browser/app IndexedDB and localStorage on your device. Local browser storage is not permanent or guaranteed; clearing browser/app data, resetting the application, uninstalling, or experiencing device failure can permanently delete local records. You are responsible for regularly exporting JSON backups and CSV files to protect your business records.
           </p>
         </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <ShieldAlert className="w-5 h-5 text-indigo-500" />
-            <span>4. Disclaimer of Commercial Liability</span>
+            <span>4. Disclaimer of Liability</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            The software utility is distributed "AS IS" and "WITH ALL FAULTS" without any warranties of any kind, whether express, statutory, or implied.
+            This software is provided &ldquo;AS IS&rdquo; without warranties of any kind, express or implied, to the maximum extent permitted by applicable law.
           </p>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Neither the creator nor any distributor of this tool shall be held liable for any commercial losses, incorrect tax filings, operational business interruptions, accidental local data purges, or computational errors resulting from the use of our balance tallies or Profit & Loss spreadsheets. Always consult a certified CPA before finalizing statutory corporate declarations.
+            The publisher is not liable for business losses, incorrect tax filings, operational interruptions, or local data loss arising from use of this application. Always review financial reports with a qualified accountant or tax advisor before filing official tax or statutory statements.
           </p>
         </section>
       </div>

@@ -23,7 +23,9 @@ import {
   PLAN_METADATA,
   FREE_LIMITS,
   getEntitlementPlan,
-  checkFeatureEntitlement
+  checkFeatureEntitlement,
+  sanitizeRestoredProfile,
+  isTestSubscriptionRecord
 } from '../src/utils/subscriptionService';
 import { Transaction, RecurringBill, UserProfile, Client } from '../src/types';
 import { 
@@ -995,11 +997,12 @@ const parsedExpiry = new Date(paypalBillingInfo.next_billing_time).toISOString()
 assert(parsedExpiry === '2026-11-30', 'Calculates exact renewal expiration date from PayPal next_billing_time');
 
 // Test PayPal profile state transitions
+const dynamicFuturePayPalExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 const activePayPalProfile: UserProfile = {
   ...activeProMonthlyProfile,
   subscriptionProvider: 'paypal',
   subscriptionId: 'I-BW452GLLEP1G',
-  subscriptionExpiry: '2026-11-30',
+  subscriptionExpiry: dynamicFuturePayPalExpiry,
   subscriptionStatus: 'active',
 };
 assert(isSubscriptionActive(activePayPalProfile) === true, 'Active PayPal subscription profile is recognized as Pro');
@@ -1713,6 +1716,162 @@ assert(matchEmpty.length === 5, 'Suite 34: Empty query returns full client pool'
 // 9. Non-matching query returns 0 results
 const matchNone = filterClientsRealtime(clientSearchPool, 'NonExistentClientXYZ');
 assert(matchNone.length === 0, 'Suite 34: Non-matching query returns empty list for zero state');
+
+// ==========================================
+// Suite 35: Production Readiness, Entitlement Hardening & Data Integrity
+// ==========================================
+console.log('\n[Suite 35: Production Readiness, Entitlement Hardening & Data Integrity]');
+
+// 1. Production strict check rejects synthetic test/dev/sandbox subscription records
+const futureExpiryYmd = '2099-12-31';
+const devTestProfile: UserProfile = {
+  businessName: 'Test Biz',
+  ownerName: 'Owner',
+  email: 'owner@test.local',
+  currency: 'USD',
+  taxRate: 15,
+  subscriptionPlan: 'pro_yearly',
+  subscriptionStatus: 'active',
+  subscriptionExpiry: futureExpiryYmd,
+  subscriptionId: 'sub_test_12345',
+  subscriptionProvider: 'sandbox',
+};
+assert(isTestSubscriptionRecord(devTestProfile) === true, 'Suite 35: Identifies sub_test_* / sandbox record as test entitlement');
+assert(isSubscriptionActive(devTestProfile, true) === false, 'Suite 35: Production strict mode rejects synthetic test subscription');
+
+const devPayPalFallbackProfile: UserProfile = {
+  ...devTestProfile,
+  subscriptionId: 'sub_dev_99999',
+  subscriptionProvider: 'paypal',
+};
+assert(isSubscriptionActive(devPayPalFallbackProfile, true) === false, 'Suite 35: Production strict mode rejects sub_dev_* fallback subscription');
+
+const realActiveProfile: UserProfile = {
+  ...devTestProfile,
+  subscriptionId: 'I-BW452GLLEP1G',
+  subscriptionProvider: 'paypal',
+  subscriptionSignature: 'hmac_sig_placeholder',
+};
+assert(isTestSubscriptionRecord(realActiveProfile) === false, 'Suite 35: Real PayPal subscription ID is not flagged as test record');
+assert(isSubscriptionActive(realActiveProfile, true) === true, 'Suite 35: Production strict mode accepts genuine active PayPal subscription');
+
+// 2. Backup restore profile sanitization prevents subscription spoofing and preserves existing verified subscription
+const currentFreeProfile: UserProfile = {
+  businessName: 'Current Co',
+  ownerName: 'Alice',
+  email: 'alice@current.local',
+  currency: 'INR',
+  taxRate: 18,
+  subscriptionPlan: 'free',
+  subscriptionStatus: 'expired',
+};
+const forgedBackupProfile: UserProfile = {
+  businessName: 'Restored Co',
+  ownerName: 'Alice',
+  email: 'alice@restored.local',
+  currency: 'INR',
+  taxRate: 18,
+  subscriptionPlan: 'pro_yearly',
+  subscriptionStatus: 'active',
+  subscriptionExpiry: futureExpiryYmd,
+  subscriptionId: 'I-FORGED12345',
+  subscriptionProvider: 'paypal',
+};
+const sanitizedFromBackup = sanitizeRestoredProfile(forgedBackupProfile, currentFreeProfile);
+assert(sanitizedFromBackup.businessName === 'Restored Co', 'Suite 35: Backup restore preserves legitimate profile metadata');
+assert(sanitizedFromBackup.subscriptionPlan === 'free', 'Suite 35: Backup restore cannot forge pro_yearly plan from JSON file');
+assert(sanitizedFromBackup.subscriptionStatus === 'expired', 'Suite 35: Backup restore preserves existing free subscription status');
+assert(sanitizedFromBackup.subscriptionId === undefined, 'Suite 35: Backup restore strips spoofed subscriptionId');
+
+// Also verify an active Pro user restoring an older Free backup does NOT lose their Pro status
+const sanitizedPreservesPro = sanitizeRestoredProfile(currentFreeProfile, realActiveProfile);
+assert(sanitizedPreservesPro.subscriptionPlan === 'pro_yearly', 'Suite 35: Restoring an older Free backup preserves active Pro subscription');
+assert(sanitizedPreservesPro.subscriptionId === 'I-BW452GLLEP1G', 'Suite 35: Restoring backup retains verified subscriptionId');
+
+// 3. calculateMonthOverMonth excludes internal transfers and applies exchangeRate
+const momTxs: Transaction[] = [
+  {
+    id: 'mom_cur_inc',
+    type: 'income',
+    amount: 1000,
+    currency: 'USD',
+    exchangeRate: 2, // base = 2000
+    category: 'Client Services',
+    date: '2026-05-10',
+    description: 'FX Income',
+    isRecurring: false,
+    recurrencePeriod: 'none',
+  },
+  {
+    id: 'mom_cur_transfer',
+    type: 'expense',
+    amount: 50000,
+    currency: 'USD',
+    exchangeRate: 1,
+    category: 'Account Transfer',
+    isTransfer: true,
+    date: '2026-05-12',
+    description: 'Internal Bank Move',
+    isRecurring: false,
+    recurrencePeriod: 'none',
+  },
+  {
+    id: 'mom_cur_exp',
+    type: 'expense',
+    amount: 500,
+    currency: 'USD',
+    exchangeRate: 1,
+    category: 'Software & Tools',
+    date: '2026-05-15',
+    description: 'Hosting',
+    isRecurring: false,
+    recurrencePeriod: 'none',
+  },
+  {
+    id: 'mom_prev_inc',
+    type: 'income',
+    amount: 1000,
+    currency: 'USD',
+    exchangeRate: 1,
+    category: 'Client Services',
+    date: '2026-04-10',
+    description: 'Previous Month Income',
+    isRecurring: false,
+    recurrencePeriod: 'none',
+  },
+  {
+    id: 'mom_prev_exp',
+    type: 'expense',
+    amount: 500,
+    currency: 'USD',
+    exchangeRate: 1,
+    category: 'Software & Tools',
+    date: '2026-04-15',
+    description: 'Previous Month Hosting',
+    isRecurring: false,
+    recurrencePeriod: 'none',
+  },
+];
+const momStats = calculateMonthOverMonth(momTxs, new Date(2026, 4, 20)); // May 2026 vs April 2026
+assertCloseTo(momStats.currentMonthIncome, 2000, 'Suite 35: MoM applies exchangeRate to current month income');
+assertCloseTo(momStats.currentMonthExpense, 500, 'Suite 35: MoM excludes internal transfer from current month expense');
+assertCloseTo(momStats.incomeChangePercentage ?? -999, 100, 'Suite 35: MoM income growth accurately computed (2000 vs 1000 = +100%)');
+assertCloseTo(momStats.expenseChangePercentage ?? -999, 0, 'Suite 35: MoM expense change unaffected by internal transfers (500 vs 500 = 0%)');
+
+// 4. processBillPayment respects workspace default currency (INR) instead of hardcoding USD
+const inrBill: RecurringBill = {
+  id: 'bill_inr_1',
+  description: 'Mumbai Office Lease',
+  type: 'expense',
+  amount: 45000,
+  category: 'Office Rent',
+  frequency: 'monthly',
+  startDate: '2026-01-01',
+  nextDueDate: '2026-06-01',
+  isActive: true,
+};
+const { newTransaction: inrBillTx } = processBillPayment(inrBill, '2026-06-01', 'INR');
+assert(inrBillTx.currency === 'INR', 'Suite 35: processBillPayment preserves workspace currency (INR)');
 
 // SUMMARY
 console.log('\n========================================');

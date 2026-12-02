@@ -16,9 +16,10 @@ import { DEFAULT_CURRENCIES } from '../utils/financeUtils';
 
 interface OnboardingWizardProps {
   onComplete: (profile: UserProfile) => void;
+  onOpenPrivacy?: () => void;
 }
 
-export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }) => {
+export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete, onOpenPrivacy }) => {
   const [step, setStep] = useState(1);
 
   // Form states
@@ -185,8 +186,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                   <div className="flex items-start gap-2.5">
                     <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                     <div>
-                      <strong className="text-slate-800 dark:text-slate-100">100% Offline-First Privacy:</strong>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Your financial records live securely in your device's IndexedDB. No mandatory login, and no silent cloud uploads.</p>
+                      <strong className="text-slate-800 dark:text-slate-100">Local Device Storage:</strong>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Your financial records are stored locally on your device in IndexedDB. Optional Pro payments are processed via Razorpay (India) or PayPal (International).</p>
                     </div>
                   </div>
 
@@ -431,16 +432,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
         </div>
 
         {/* Footer controls */}
-        <div className="bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 p-5 flex items-center justify-between">
-          <div>
+        <div className="bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 p-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
             {step > 1 && (
               <button
                 type="button"
                 onClick={prevStep}
-                className="flex items-center space-x-1.5 px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-650 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold pointer-events-auto transition-colors"
+                className="flex items-center space-x-1.5 px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold pointer-events-auto transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
+              </button>
+            )}
+            {onOpenPrivacy && (
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="text-[11px] font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
+              >
+                Privacy Policy
               </button>
             )}
           </div>

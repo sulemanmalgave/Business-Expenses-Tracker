@@ -26,11 +26,15 @@ import {
 interface AuthScreenProps {
   onAuthenticated: (userName: string) => void;
   initialUserName?: string;
+  onOpenPrivacy?: () => void;
+  onOpenTerms?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ 
   onAuthenticated,
-  initialUserName = ''
+  initialUserName = '',
+  onOpenPrivacy,
+  onOpenTerms,
 }) => {
   const [authRecord, setAuthRecord] = useState<AuthRecord | null>(null);
   const [isNewUser, setIsNewUser] = useState<boolean>(true);
@@ -536,6 +540,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           </div>
         )}
+
+        {/* Legal links accessible prior to PIN setup or sign-in */}
+        <div className="mt-6 pt-4 border-t border-slate-800/90 flex items-center justify-center gap-3 text-[11px] text-slate-400">
+          {onOpenPrivacy ? (
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
+            >
+              Privacy Policy
+            </button>
+          ) : (
+            <a href="/privacy" className="hover:text-blue-400 underline underline-offset-2 transition-colors">
+              Privacy Policy
+            </a>
+          )}
+          <span className="text-slate-600">•</span>
+          {onOpenTerms ? (
+            <button
+              type="button"
+              onClick={onOpenTerms}
+              className="hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
+            >
+              Terms of Service
+            </button>
+          ) : (
+            <a href="/terms" className="hover:text-blue-400 underline underline-offset-2 transition-colors">
+              Terms of Service
+            </a>
+          )}
+        </div>
       </motion.div>
 
       {/* ======================================================== */}

@@ -32,7 +32,7 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
             <h1 className="text-2xl font-black text-slate-900 dark:text-white leading-tight">About Business Expense Tracker</h1>
           </div>
         </div>
-        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">App Version 1.1.0 • Built for Web & Windows</p>
+        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">App Version 1.2.0 • Built for Web &amp; Windows</p>
       </header>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 md:p-8 space-y-8 shadow-sm">
@@ -43,7 +43,7 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
             <span>Product Mission</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <strong>Business Expense Tracker</strong> is a high-fidelity, sandbox finance dashboard designed for freelancers, business consultants, agency owners, and growing retail startups. Our mission is to combine desktop-grade bookkeeping capabilities with the portability of web-installed PWA solutions. No centralized endpoints, no complex trackers, and absolutely no data harvesting loops.
+            <strong>Business Expense Tracker – Small Business</strong> is a local-first finance and bookkeeping application designed for freelancers, consultants, agencies, and small business owners. Financial records (income, expenses, clients, invoices, and receipts) are stored locally in your browser&apos;s IndexedDB storage on your device, with no ad trackers or analytics SDKs. Optional Pro subscriptions are processed through Razorpay (India) or PayPal (outside India).
           </p>
         </div>
 
@@ -53,20 +53,20 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
               {
-                title: 'Offline-First Ledger Matrix',
-                desc: 'Store cash flows, multi-entity records, and files without ongoing cloud dependency.',
+                title: 'Local-First Bookkeeping Ledger',
+                desc: 'Store transactions, clients, invoices, and receipts locally on your device using IndexedDB without mandatory cloud accounts.',
               },
               {
-                title: 'Robust Dynamic Analytics',
-                desc: 'Slice and analyze overhead allocations, flow tendencies, and Profit & Loss ratios.',
+                title: 'Dynamic Financial Analytics',
+                desc: 'Analyze income, expenses, category distributions, cash-flow trends, and Profit & Loss statements.',
               },
               {
-                title: 'Structured Local Backup',
-                desc: 'Instantly download structured local JSON backup files or migrate databases in seconds without cloud lock-in.',
+                title: 'Always-Free Export & Backup',
+                desc: 'Download CSV spreadsheets or full JSON backup archives at any time to keep independent copies of your records.',
               },
               {
-                title: 'Native Windows & Display Match',
-                desc: 'Fully prepared for High DPI resolution screens, seamless mouse or keyboard layouts, and touchscreen inputs.',
+                title: 'Web & Windows PWA Support',
+                desc: 'Designed for desktop, laptop, and tablet displays with standalone Progressive Web App support.',
               },
             ].map((item, id) => (
               <div key={id} className="flex gap-3 items-start">
@@ -75,7 +75,7 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">{item.title}</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-450 leading-relaxed mt-0.5">{item.desc}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">{item.desc}</p>
                 </div>
               </div>
             ))}
@@ -86,19 +86,19 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
         <div className="space-y-4 pt-6 border-t border-slate-100 dark:border-slate-800">
           <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
             <History className="w-4 h-4 text-indigo-500" />
-            <span>Product Release Notes (v1.1.0)</span>
+            <span>Product Release Notes (v1.2.0)</span>
           </h2>
           
           <div className="space-y-4 text-xs">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-100 dark:border-slate-800 space-y-1.5">
-              <span className="inline-block text-[9px] font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded uppercase">June 2026 Release (v1.1.0)</span>
-              <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">Microsoft Store & Progressive Web App optimization sweep:</p>
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 space-y-1.5">
+              <span className="inline-block text-[9px] font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded uppercase">November 2026 Release (v1.2.0)</span>
+              <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">Production readiness, security hardening, and privacy transparency upgrade:</p>
               <ul className="list-disc pl-5 text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
-                <li>Integrated offline PWA caches via Service Worker and <code>manifest.webmanifest</code> configurations.</li>
-                <li>Added support for standalone startup screens, customized dynamic splash colors, and safe non-UI window borders compatible with Microsoft PWA Builder guidelines.</li>
-                <li>Implemented fully clickable Profile shortcut menu container, replacing persistent sidebar premium clutter with clean workflow controls.</li>
-                <li>Introduced three versatile pricing choices: Pro Monthly, Pro Yearly, and Lifetime Plan tiers with explicit feature list comparisons.</li>
-                <li>Fixed navigation tracking errors, updated visual Recharts pie graphics, and set precise high DPI rendering guidelines for Windows 10 & 11 operating tables.</li>
+                <li>Upgraded Privacy Policy with full local storage, data retention, and Razorpay (India) / PayPal (International) payment processing disclosures, accessible prior to login at <code>/privacy</code>.</li>
+                <li>Hardened server-side billing verification, entitlement signing, and production-only access controls.</li>
+                <li>Added dedicated Reset Application local data purge across IndexedDB stores (including receipt files) with clear confirmation dialogs.</li>
+                <li>Aligned Free Starter Plan and Pro Monthly / Pro Yearly plan descriptions and quota disclosures across the application.</li>
+                <li>Updated PNG PWA icons and manifest configuration for Microsoft PWABuilder compatibility.</li>
               </ul>
             </div>
           </div>
@@ -107,18 +107,26 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
         {/* Support & developer footer */}
         <div className="pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Heart className="w-4 h-4 text-rose-500 animate-pulse fill-rose-500" />
-            <span>Refined by Professional Engineers. All rights reserved.</span>
+            <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
+            <span>Business Expense Tracker – Small Business</span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={() => onNavigate?.('privacy')}
+              className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors pointer-events-auto"
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate?.('help')}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors pointer-events-auto shadow-sm"
               id="about-support-btn"
             >
               <PhoneCall className="w-3.5 h-3.5" />
-              <span>Contact Support</span>
+              <span>Help &amp; Support</span>
             </button>
           </div>
         </div>

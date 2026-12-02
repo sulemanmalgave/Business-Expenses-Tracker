@@ -257,16 +257,28 @@ export const calculateMonthOverMonth = (
   const prevMonth = prevDate.getMonth() + 1;
   const prevMonthStr = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
 
-  const curTxs = transactions.filter((t) => t.date && t.date.startsWith(currentMonthStr));
-  const prevTxs = transactions.filter((t) => t.date && t.date.startsWith(prevMonthStr));
+  const isInternalTransfer = (t: Transaction) =>
+    t.isTransfer === true ||
+    Boolean(
+      t.category &&
+        (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer')
+    );
 
-  const curInc = curTxs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const curExp = curTxs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+  const toBaseAmount = (t: Transaction) => {
+    const rate = typeof t.exchangeRate === 'number' && t.exchangeRate > 0 ? t.exchangeRate : 1;
+    return roundMoney(t.amount * rate);
+  };
 
-  const prevInc = prevTxs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const prevExp = prevTxs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+  const curTxs = transactions.filter((t) => t.date && t.date.startsWith(currentMonthStr) && !isInternalTransfer(t));
+  const prevTxs = transactions.filter((t) => t.date && t.date.startsWith(prevMonthStr) && !isInternalTransfer(t));
 
-  // If previous month has zero records, we do NOT have comparable historical data!
+  const curInc = curTxs.filter((t) => t.type === 'income').reduce((s, t) => roundMoney(s + toBaseAmount(t)), 0);
+  const curExp = curTxs.filter((t) => t.type === 'expense').reduce((s, t) => roundMoney(s + toBaseAmount(t)), 0);
+
+  const prevInc = prevTxs.filter((t) => t.type === 'income').reduce((s, t) => roundMoney(s + toBaseAmount(t)), 0);
+  const prevExp = prevTxs.filter((t) => t.type === 'expense').reduce((s, t) => roundMoney(s + toBaseAmount(t)), 0);
+
+  // If previous month has zero operating records, we do NOT have comparable historical data
   const hasComparable = prevTxs.length > 0;
 
   if (!hasComparable) {

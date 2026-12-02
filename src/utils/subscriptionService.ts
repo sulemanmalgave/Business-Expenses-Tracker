@@ -40,7 +40,7 @@ export const PLAN_METADATA: Record<SubscriptionPlanCode, PlanMetadata> = {
       'Basic reports & P&L summaries',
       'Full CSV export (always free)',
       'Manual backup and restore (always free)',
-      '100% private offline storage',
+      'Local on-device storage (IndexedDB)',
     ],
   },
   pro_monthly: {
@@ -210,13 +210,83 @@ export function getEntitlementPlan(profile?: UserProfile | null): CanonicalPlanC
 }
 
 /**
+ * Returns true when running in a production Vite bundle.
+ */
+export function isProductionRuntime(): boolean {
+  try {
+    return Boolean((import.meta as any)?.env?.PROD);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether a subscription ID belongs to a development/test simulation.
+ */
+export function isTestSubscriptionRecord(profile?: UserProfile | null): boolean {
+  if (!profile) return false;
+  const subId = profile.subscriptionId || '';
+  if (
+    subId.startsWith('sub_dev_') ||
+    subId.startsWith('sub_test_') ||
+    subId.startsWith('sub_offline_test_')
+  ) {
+    return true;
+  }
+  if (profile.subscriptionProvider === 'sandbox') {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strips subscription/entitlement fields from a restored backup profile
+ * so importing a JSON backup can never forge or overwrite verified subscription status.
+ */
+export function sanitizeRestoredProfile(
+  restoredProfile: Partial<UserProfile>,
+  currentProfile: UserProfile
+): UserProfile {
+  return {
+    ...currentProfile,
+    businessName: restoredProfile.businessName || currentProfile.businessName,
+    ownerName: restoredProfile.ownerName || currentProfile.ownerName,
+    email: restoredProfile.email || currentProfile.email,
+    currency: restoredProfile.currency || currentProfile.currency,
+    taxRate: typeof restoredProfile.taxRate === 'number' ? restoredProfile.taxRate : currentProfile.taxRate,
+    businessType: restoredProfile.businessType ?? currentProfile.businessType,
+    financialYearStart: restoredProfile.financialYearStart ?? currentProfile.financialYearStart,
+    dateFormatPreference: restoredProfile.dateFormatPreference ?? currentProfile.dateFormatPreference,
+    numberFormatPreference: restoredProfile.numberFormatPreference ?? currentProfile.numberFormatPreference,
+    onboarded: true,
+    // Always preserve current verified subscription state
+    billingCountry: currentProfile.billingCountry,
+    subscriptionPlan: currentProfile.subscriptionPlan,
+    subscriptionStatus: currentProfile.subscriptionStatus,
+    subscriptionExpiry: currentProfile.subscriptionExpiry,
+    subscriptionId: currentProfile.subscriptionId,
+    subscriptionProvider: currentProfile.subscriptionProvider,
+    subscriptionInterval: currentProfile.subscriptionInterval,
+    subscriptionCurrency: currentProfile.subscriptionCurrency,
+    subscriptionAmount: currentProfile.subscriptionAmount,
+    cancelAtPeriodEnd: currentProfile.cancelAtPeriodEnd,
+    subscriptionSignature: currentProfile.subscriptionSignature,
+    subscriptionLastVerified: currentProfile.subscriptionLastVerified,
+  };
+}
+
+/**
  * Checks if user's subscription is actively entitled to Pro capabilities.
  * Strictly verifies status against server/provider states:
  * - Active: Valid Pro (must have non-expired date)
  * - Cancelled with future expiry date: Valid Pro until expiry date (grace period)
  * - Free, Expired, suspended, pending, failed, or unverified: Returns false (reverts to Free)
+ * - In production builds, development/sandbox test records are rejected.
  */
-export function isSubscriptionActive(profile?: UserProfile | null): boolean {
+export function isSubscriptionActive(
+  profile?: UserProfile | null,
+  enforceProductionStrict: boolean = isProductionRuntime()
+): boolean {
   if (!profile) return false;
 
   const rawPlan = (profile.subscriptionPlan || 'free').toLowerCase();
@@ -224,6 +294,11 @@ export function isSubscriptionActive(profile?: UserProfile | null): boolean {
 
   // Must be recognized Pro plan
   if (rawPlan !== 'pro_monthly' && rawPlan !== 'pro_yearly') {
+    return false;
+  }
+
+  // Reject development/sandbox test entitlements in production builds
+  if (enforceProductionStrict && isTestSubscriptionRecord(profile)) {
     return false;
   }
 
@@ -260,11 +335,19 @@ export function isSubscriptionActive(profile?: UserProfile | null): boolean {
 /**
  * Development test mechanism to toggle between Free Plan and Verified Pro states
  * for testing and QA verification without requiring live payment transactions.
+ * Disabled in production builds.
  */
 export async function setDevTestPlan(
   plan: 'FREE' | 'PRO_MONTHLY' | 'PRO_YEARLY',
   country: 'IN' | 'INTL' = 'INTL'
 ): Promise<{ success: boolean; profileUpdates: Partial<UserProfile>; message: string }> {
+  if (isProductionRuntime()) {
+    return {
+      success: false,
+      profileUpdates: {},
+      message: 'Development test mode is disabled in production builds.',
+    };
+  }
   try {
     const res = await fetch('/api/billing/dev-set-plan', {
       method: 'POST',
@@ -651,11 +734,14 @@ export async function verifyPaymentOnServer(payload: VerifyPaymentPayload): Prom
 /**
  * Cancels a subscription at period end via server.
  */
-export async function cancelSubscriptionOnServer(subscriptionId: string): Promise<{ success: boolean; expiryDate?: string; error?: string }> {
+export async function cancelSubscriptionOnServer(
+  subscriptionId: string,
+  provider?: 'razorpay' | 'paypal' | 'sandbox'
+): Promise<{ success: boolean; expiryDate?: string; error?: string }> {
   const response = await fetch('/api/billing/cancel-subscription', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscriptionId }),
+    body: JSON.stringify({ subscriptionId, provider }),
   });
 
   if (!response.ok) {
@@ -667,7 +753,7 @@ export async function cancelSubscriptionOnServer(subscriptionId: string): Promis
 }
 
 /**
- * Recovers an existing subscription using email or subscription ID.
+ * Recovers an existing subscription using a verified Subscription ID.
  */
 export async function recoverSubscriptionOnServer(identifier: string): Promise<VerifyPaymentResult> {
   const response = await fetch('/api/billing/recover-subscription', {
@@ -678,7 +764,7 @@ export async function recoverSubscriptionOnServer(identifier: string): Promise<V
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.error || 'No active subscription found for this identifier');
+    throw new Error(errData.error || 'No active subscription found for this Subscription ID');
   }
 
   return response.json();
@@ -687,11 +773,14 @@ export async function recoverSubscriptionOnServer(identifier: string): Promise<V
 /**
  * Checks subscription standing directly against provider APIs without webhooks.
  */
-export async function checkSubscriptionStatusOnServer(subscriptionId: string): Promise<{ success: boolean; subscription?: any; providerStatus?: string; error?: string }> {
+export async function checkSubscriptionStatusOnServer(
+  subscriptionId: string,
+  provider?: 'razorpay' | 'paypal' | 'sandbox'
+): Promise<{ success: boolean; subscription?: any; providerStatus?: string; error?: string }> {
   const response = await fetch('/api/billing/check-subscription-status', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscriptionId }),
+    body: JSON.stringify({ subscriptionId, provider }),
   });
 
   if (!response.ok) {

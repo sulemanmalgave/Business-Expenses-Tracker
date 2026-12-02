@@ -1,21 +1,35 @@
 {
-  "packageId": "BusinessExpenseTracker.SmallBusiness",
-  "version": "1.1.0.0",
-  "name": "Business Expense Tracker – Small Business",
-  "short_name": "ExpenseTrack",
-  "description": "Track income, expenses, cash flow, and client invoices with a private, offline-first business ledger.",
+  "packageId": "[PUBLISHER_TO_PROVIDE_PACKAGE_ID]",
+  "version": "1.2.0.0",
+  "name": "Business Expense Tracker",
+  "short_name": "Business Expense",
+  "description": "Track income, expenses, cash flow, and client invoices with a local-first small business ledger.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "theme_color": "#0F172A",
   "background_color": "#0F172A",
-  "web_app_url": "https://com.businessexpensetracker.app",
-  "windows_tile_assets": {
-    "Square44x44Logo": "/windows/Square44x44Logo.svg",
-    "Square150x150Logo": "/windows/Square150x150Logo.svg",
-    "Wide310x150Logo": "/windows/Wide310x150Logo.svg",
-    "StoreLogo": "/windows/StoreLogo.svg"
-  },
+  "web_app_url": "[PUBLISHER_TO_PROVIDE_PUBLIC_HTTPS_ORIGIN]",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
   "capabilities": [
     "internetClient"
   ],

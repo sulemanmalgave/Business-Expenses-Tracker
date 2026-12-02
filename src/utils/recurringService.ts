@@ -80,12 +80,13 @@ export const evaluateRecurringBills = (
  */
 export const processBillPayment = (
   bill: RecurringBill,
-  paidDate: string = new Date().toISOString().split('T')[0]
+  paidDate: string = new Date().toISOString().split('T')[0],
+  defaultCurrency: string = 'USD'
 ): { updatedBill: RecurringBill; newTransaction: Omit<Transaction, 'id'> } => {
   const newTransaction: Omit<Transaction, 'id'> = {
     type: bill.type,
     amount: bill.amount,
-    currency: 'USD',
+    currency: defaultCurrency || 'USD',
     exchangeRate: 1.0,
     category: bill.category,
     date: paidDate,

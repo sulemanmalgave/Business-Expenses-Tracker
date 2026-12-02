@@ -8,55 +8,56 @@ This guide details the exact steps to submit **Business Expense Tracker – Smal
 
 Microsoft's official tool for publishing PWAs to the Microsoft Store is **PWABuilder**:
 
-1. **Deploy Production Web App**:
-   Ensure the production build is hosted on your public HTTPS domain (e.g., `https://com.businessexpensetracker.app/` or your staging domain).
+1. **Deploy Production Web App & Backend**:
+   Ensure the production build and Express billing server are hosted on your public HTTPS domain (`[PUBLISHER_TO_PROVIDE_PUBLIC_HTTPS_ORIGIN]`) with `NODE_ENV=production` and live environment variables configured (`SERVER_INTEGRITY_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_PLAN_MONTHLY`, `RAZORPAY_PLAN_YEARLY`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV=live`, `APP_URL`).
    The app includes:
-   - Valid `manifest.webmanifest` with all required fields.
-   - Active Service Worker (`/sw.js`) for offline caching.
-   - 192x192 and 512x512 icons (`any` and `maskable`).
+   - Valid `manifest.webmanifest` with genuine PNG icons (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`).
+   - Active Service Worker (`/sw.js`) for offline shell caching.
+   - Public pre-login Privacy Policy accessible at `/privacy`.
 
 2. **Generate the Windows Package (MSIX)**:
    - Navigate to [PWABuilder](https://www.pwabuilder.com/).
-   - Enter your app URL and click **Start**.
-   - PWABuilder will audit the PWA (Manifest, Service Worker, Security) and grant an installability score.
+   - Enter your public HTTPS app URL and click **Start**.
+   - Review the PWABuilder audit (Manifest, Service Worker, Security).
    - Click **Package for Stores** -> **Windows**.
    - Enter your **Partner Center Package Identity Details** (from your Microsoft Partner Center reservation):
-     - **Package ID / Name**: (e.g. `YourCompany.BusinessExpenseTracker`)
-     - **Publisher ID**: (e.g. `CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`)
-     - **Publisher Display Name**: (e.g. `Your Registered Publisher Name`)
-     - **Package Version**: `1.1.0.0`
+     - **Package ID / Name**: `[PUBLISHER_TO_PROVIDE_PACKAGE_ID]`
+     - **Publisher ID**: `[PUBLISHER_TO_PROVIDE_PUBLISHER_ID]`
+     - **Publisher Display Name**: `[PUBLISHER_TO_PROVIDE_PUBLISHER_NAME]`
+     - **Package Version**: `1.2.0.0`
    - Download the generated `.msixbundle` / `.zip` package.
 
 3. **Submit to Microsoft Partner Center**:
    - Log into [Microsoft Partner Center](https://partner.microsoft.com/dashboard).
-   - Under **Apps & Games**, click **Create a new app** and reserve the name **Business Expense Tracker – Small Business**.
+   - Under **Apps & Games**, reserve the name **Business Expense Tracker – Small Business**.
    - Fill in **Product details**:
-     - Copy contents from `microsoft-store/STORE_LISTING.md`.
-     - Upload the 6 recommended screenshots.
-     - Provide the Privacy Policy link (`/privacy`).
+     - Use accurate copy from `microsoft-store/STORE_LISTING.md`.
+     - Upload product screenshots.
+     - Provide your public HTTPS Privacy Policy URL (`[PUBLISHER_TO_PROVIDE_PUBLIC_HTTPS_ORIGIN]/privacy`) and official publisher support email/website.
    - Under **Packages**, upload the `.msixbundle` downloaded from PWABuilder.
-   - Set **Pricing and availability** (Free base with optional in-app products, or standard pricing).
-   - Complete the **Age ratings** questionnaire (Category: Business, Rating: Everyone/3+).
-   - Click **Submit to the Store**.
+   - Configure **Pricing and availability** (Free base app with external/optional Pro subscriptions via Razorpay/PayPal — verify Microsoft Store policy compliance for external billing in your selected markets).
+   - Complete the **Age ratings** questionnaire.
+   - Submit for certification review.
 
 ---
 
 ## Method 2: Direct PWA Submission in Partner Center
 
-In recent updates to Microsoft Partner Center, Microsoft allows submitting a PWA by directly providing the PWA URL:
+Microsoft Partner Center also supports submitting a PWA directly using your hosted HTTPS URL:
 1. In Partner Center, select **New app** -> **Progressive Web App**.
-2. Enter the hosted URL.
-3. Microsoft Partner Center will validate the manifest and service worker directly from your server.
-4. Fill in listing details and submit.
+2. Enter your hosted HTTPS URL.
+3. Validate manifest, icons, and service worker.
+4. Complete store listing, privacy policy URL, and support contact details before submitting.
 
 ---
 
 ## Verification Checklist Before Final Submission
 
-- [x] Service Worker correctly caches root and index.html without 404 errors.
-- [x] Manifest includes standalone display, icons, and <= 12 char short_name.
-- [x] All 76 automated test cases pass with 0 failures.
-- [x] Zero `window.alert` / `window.confirm` calls.
-- [x] No API keys, passwords, or secrets in bundle.
-- [x] Production build passes with 0 compilation errors.
-- [x] Privacy policy and offline storage disclosures match implementation.
+- [ ] Hosted on a live public HTTPS domain (not localhost or preview URL).
+- [ ] `NODE_ENV=production` enabled and strong `SERVER_INTEGRITY_SECRET` set.
+- [ ] Live Razorpay & PayPal credentials configured on backend (not sandbox/test mode).
+- [ ] Public Privacy Policy reachable without login at `/privacy` and updated with real publisher contact info.
+- [ ] Service Worker caches app shell cleanly without 404 errors.
+- [ ] Automated test suite (`npx tsx tests/runAllTests.ts`), `npm run build`, and `npm run lint` pass with 0 errors.
+- [ ] No `window.alert`, `window.confirm`, or `window.prompt` calls remain.
+- [ ] Zero API secrets present in client bundle or public endpoints.

@@ -308,3 +308,21 @@ export const getReceiptImage = async (id: string): Promise<string | null> => {
     return null;
   }
 };
+
+/**
+ * Permanently clear all stored receipt images from IndexedDB.
+ */
+export const clearAllReceiptImages = async (): Promise<void> => {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('receipts', 'readwrite');
+      const store = transaction.objectStore('receipts');
+      store.clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  } catch (err) {
+    console.warn('[Storage Layer] Failed to clear receipt images from IndexedDB:', err);
+  }
+};

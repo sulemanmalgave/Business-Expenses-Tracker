@@ -40,11 +40,17 @@ import {
   persistCategories, 
   persistProfile, 
   persistRecurringBills,
-  persistClients 
+  persistClients,
+  clearAllReceiptImages
 } from './utils/indexedDbStorage';
 import { processBillPayment } from './utils/recurringService';
-import { isSubscriptionActive, verifyPaymentOnServer, checkSubscriptionStatusOnServer } from './utils/subscriptionService';
-import { isSessionUnlocked, lockSession, getAuthRecord } from './utils/authService';
+import {
+  isSubscriptionActive,
+  verifyPaymentOnServer,
+  checkSubscriptionStatusOnServer,
+  sanitizeRestoredProfile
+} from './utils/subscriptionService';
+import { isSessionUnlocked, lockSession } from './utils/authService';
 
 // Modular Views
 import { DashboardView } from './components/DashboardView';
@@ -108,6 +114,48 @@ export default function App() {
     message: string;
   } | null>(null);
 
+  // Public pre-login legal route state (/privacy and /terms accessible without PIN login)
+  const [publicLegalView, setPublicLegalView] = useState<'privacy' | 'terms' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const p = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+    if (p === '/privacy' || p === '/privacy-policy') return 'privacy';
+    if (p === '/terms' || p === '/terms-of-service') return 'terms';
+    return null;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const p = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+      if (p === '/privacy' || p === '/privacy-policy') {
+        setPublicLegalView('privacy');
+      } else if (p === '/terms' || p === '/terms-of-service') {
+        setPublicLegalView('terms');
+      } else {
+        setPublicLegalView(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openPublicLegalPage = (page: 'privacy' | 'terms') => {
+    setPublicLegalView(page);
+    if (typeof window !== 'undefined') {
+      const targetPath = page === 'privacy' ? '/privacy' : '/terms';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  };
+
+  const closePublicLegalPage = () => {
+    setPublicLegalView(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
   // 6-digit PIN Authentication state
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -148,10 +196,10 @@ export default function App() {
           return parsed.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5);
         }
       }
-    } catch (e) {
+    } catch (_e) {
       // fallback
     }
-    return ['Acme Corp', 'Software', 'Client Payment'];
+    return [];
   });
 
   const addRecentSearch = (query: string) => {
@@ -312,7 +360,7 @@ export default function App() {
         const plan = (loadedProf.subscriptionPlan || 'free').toLowerCase();
         if (plan !== 'free') {
           if (loadedProf.subscriptionId) {
-            checkSubscriptionStatusOnServer(loadedProf.subscriptionId).then((res) => {
+            checkSubscriptionStatusOnServer(loadedProf.subscriptionId, loadedProf.subscriptionProvider).then((res) => {
               if (res.success && res.subscription) {
                 const isActive = res.subscription.status === 'active' || 
                   (res.subscription.status === 'cancelled' && new Date(res.subscription.expiryDate).getTime() > Date.now());
@@ -628,12 +676,12 @@ export default function App() {
   };
 
   const handleMarkBillPaid = (bill: RecurringBill) => {
-    const { updatedBill, newTransaction } = processBillPayment(bill);
+    const { updatedBill, newTransaction } = processBillPayment(bill, undefined, profile.currency || 'USD');
     handleAddTransaction(newTransaction);
     handleSaveRecurringBill(updatedBill);
   };
 
-  // Restore entire backup
+  // Restore entire backup (strictly preserves current verified subscription entitlement)
   const handleRestoreData = (
     restoredTxs: Transaction[], 
     restoredCats?: Category[], 
@@ -643,7 +691,9 @@ export default function App() {
   ) => {
     if (restoredTxs) updateTransactionsState(restoredTxs);
     if (restoredCats && restoredCats.length > 0) updateCategoriesState(restoredCats);
-    if (restoredProf) handleUpdateProfile(restoredProf);
+    if (restoredProf) {
+      handleUpdateProfile(sanitizeRestoredProfile(restoredProf, profile));
+    }
     if (restoredBills) updateRecurringBillsState(restoredBills);
     if (restoredClients) updateClientsState(restoredClients);
   };
@@ -659,7 +709,7 @@ export default function App() {
 
   const handleResetToDemo = () => {
     const demo = getStarterTransactions();
-    const demoProfile = { ...DEFAULT_PROFILE, onboarded: true };
+    const demoProfile = sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profile);
 
     updateTransactionsState(demo);
     updateCategoriesState(DEFAULT_CATEGORIES);
@@ -670,7 +720,7 @@ export default function App() {
   const handleClearAll = () => {
     updateTransactionsState([]);
     updateCategoriesState(DEFAULT_CATEGORIES.filter((c) => !c.isCustom));
-    handleUpdateProfile({ ...DEFAULT_PROFILE, onboarded: true });
+    handleUpdateProfile(sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profile));
     setActiveTab('dashboard');
   };
 
@@ -678,6 +728,29 @@ export default function App() {
     updateTransactionsState([]);
     updateCategoriesState(DEFAULT_CATEGORIES);
     updateRecurringBillsState([]);
+    updateClientsState([]);
+    clearAllReceiptImages();
+    setRecentSearches([]);
+
+    try {
+      // Clear secondary business workspaces and auxiliary local data
+      businessesList.forEach((b) => {
+        if (b.id !== 'default') {
+          localStorage.removeItem(`finance_app_transactions_${b.id}`);
+          localStorage.removeItem(`finance_app_categories_${b.id}`);
+          localStorage.removeItem(`finance_app_profile_${b.id}`);
+        }
+      });
+      localStorage.removeItem('bet_recent_searches');
+      localStorage.removeItem('finance_app_pre_restore_safety_snapshot');
+      localStorage.removeItem('finance_app_last_backup');
+      localStorage.setItem('finance_app_active_business_id', 'default');
+      const resetBizList = [{ id: 'default', name: DEFAULT_PROFILE.businessName }];
+      setBusinessesList(resetBizList);
+      setActiveBusinessId('default');
+      localStorage.setItem('finance_app_businesses_list', JSON.stringify(resetBizList));
+    } catch (_) {}
+
     const initialProfile = { ...DEFAULT_PROFILE, onboarded: false };
     handleUpdateProfile(initialProfile);
     setActiveTab('dashboard');
@@ -709,12 +782,33 @@ export default function App() {
 
   const ActiveIcon = NAV_ITEMS.find((n) => n.id === activeTab)?.icon || Layers;
 
+  // Publicly accessible legal pages (/privacy and /terms) without requiring login or onboarding
+  if (publicLegalView === 'privacy') {
+    return (
+      <PrivacyPolicyView
+        isPublicStandalone={true}
+        backLabel={isAuthenticated ? 'Return to App' : 'Back to Sign In'}
+        onBack={closePublicLegalPage}
+      />
+    );
+  }
+
+  if (publicLegalView === 'terms') {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-4 py-8 sm:px-6 lg:px-8">
+        <TermsOfServiceView onBack={closePublicLegalPage} />
+      </div>
+    );
+  }
+
   // Enforce 6-digit PIN login before app access
   if (!isAuthenticated) {
     return (
       <AuthScreen
         onAuthenticated={handleAuthenticated}
         initialUserName={profile.ownerName && profile.ownerName !== 'Business Owner' ? profile.ownerName : ''}
+        onOpenPrivacy={() => openPublicLegalPage('privacy')}
+        onOpenTerms={() => openPublicLegalPage('terms')}
       />
     );
   }
@@ -722,8 +816,9 @@ export default function App() {
   if (profile && profile.onboarded === false && isDataLoaded) {
     return (
       <OnboardingWizard
+        onOpenPrivacy={() => openPublicLegalPage('privacy')}
         onComplete={(newProfile) => {
-          handleUpdateProfile(newProfile);
+          handleUpdateProfile(sanitizeRestoredProfile(newProfile, profile));
           const defaultCompanyList = [{ id: 'default', name: newProfile.businessName || 'Business Expense Tracker' }];
           setBusinessesList(defaultCompanyList);
           localStorage.setItem('finance_app_businesses_list', JSON.stringify(defaultCompanyList));
@@ -1227,10 +1322,10 @@ export default function App() {
           </div>
 
           <div className="flex items-center space-x-4 shrink-0">
-            {/* Offline-Ready Local Storage Indicator */}
-            <div className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60" title="100% Offline-First. Financial records saved safely on your device in IndexedDB.">
+            {/* Local Storage Indicator */}
+            <div className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60" title="Financial records are stored locally on your device in IndexedDB. Export regular backups for safekeeping.">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-              <span>Offline-First (IndexedDB)</span>
+              <span>Local Storage (IndexedDB)</span>
             </div>
 
             {/* Clock */}

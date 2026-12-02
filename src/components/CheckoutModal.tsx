@@ -317,15 +317,40 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               </div>
 
-              {/* Security disclosures */}
+              {/* Payment privacy & security disclosures */}
               <div className="space-y-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>256-bit SSL encrypted. Payment credentials never touch our app server.</span>
+                <div className="flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>
+                    Card, UPI, bank, and PayPal credentials are entered directly with{' '}
+                    <strong>{isIndia ? 'Razorpay' : 'PayPal'}</strong> and are not stored by this app. Our server receives only subscription status and transaction references needed to activate your plan.
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <RefreshCw className="w-4 h-4 text-blue-500 shrink-0" />
-                  <span>Recurring subscription. Manage or cancel anytime without losing your financial history.</span>
+                <div className="flex items-start gap-2">
+                  <RefreshCw className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
+                  <span>
+                    Recurring subscription. You can cancel renewal at any time without deleting your local financial records. By proceeding, you acknowledge{' '}
+                    {isIndia ? (
+                      <a
+                        href="https://razorpay.com/privacy-policy/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 underline font-semibold pointer-events-auto"
+                      >
+                        Razorpay&apos;s Privacy Policy
+                      </a>
+                    ) : (
+                      <a
+                        href="https://www.paypal.com/in/legalhub/paypal/privacy-full"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-600 dark:text-blue-400 underline font-semibold pointer-events-auto"
+                      >
+                        PayPal&apos;s Privacy Statement
+                      </a>
+                    )}
+                    .
+                  </span>
                 </div>
               </div>
 
@@ -412,7 +437,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
               </div>
 
-              {session.isDevTestMode ? (
+              {import.meta.env.DEV && session.isDevTestMode ? (
                 <div className="space-y-3">
                   <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-900/40 text-[11px] text-amber-800 dark:text-amber-300 space-y-1.5">
                     <p className="font-bold flex items-center gap-1">
@@ -549,14 +574,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               
               <div className="text-left text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/30 p-3.5 rounded-xl border border-rose-100 dark:border-rose-900/40 max-w-md mx-auto space-y-2">
                 <p className="font-semibold">{errorMessage || 'Payment could not be confirmed.'}</p>
-                {errorCode === 'PAYPAL_AUTH_FAILED' && (
+                {import.meta.env.DEV && errorCode === 'PAYPAL_AUTH_FAILED' && (
                   <div className="text-[11px] text-slate-600 dark:text-slate-300 pt-2 border-t border-rose-200/50 dark:border-rose-900/40 space-y-1">
-                    <span className="font-bold text-slate-800 dark:text-slate-200">How to configure PayPal Developer credentials:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">Development setup hint:</span>
                     <ol className="list-decimal pl-4 space-y-0.5">
                       <li>Log in at <a href="https://developer.paypal.com" target="_blank" rel="noreferrer" className="underline font-bold text-blue-600">developer.paypal.com</a></li>
-                      <li>Go to <strong>Apps & Credentials</strong> &gt; Sandbox</li>
-                      <li>Copy your Sandbox <strong>Client ID</strong> &amp; <strong>Secret</strong> (do not copy the same value for both)</li>
-                      <li>Set <code className="font-mono bg-rose-100 dark:bg-rose-900/40 px-1 py-0.5 rounded">PAYPAL_CLIENT_ID</code> and <code className="font-mono bg-rose-100 dark:bg-rose-900/40 px-1 py-0.5 rounded">PAYPAL_CLIENT_SECRET</code></li>
+                      <li>Go to <strong>Apps &amp; Credentials</strong> &gt; Sandbox</li>
+                      <li>Set <code className="font-mono bg-rose-100 dark:bg-rose-900/40 px-1 py-0.5 rounded">PAYPAL_CLIENT_ID</code> and <code className="font-mono bg-rose-100 dark:bg-rose-900/40 px-1 py-0.5 rounded">PAYPAL_CLIENT_SECRET</code> in server environment variables.</li>
                     </ol>
                   </div>
                 )}
