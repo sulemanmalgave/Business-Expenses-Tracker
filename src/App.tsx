@@ -140,13 +140,29 @@ export default function App() {
   }, []);
 
   const openPublicLegalPage = (page: 'privacy' | 'terms') => {
+    if (page === 'privacy') {
+      if (typeof window !== 'undefined') {
+        window.location.assign('/privacy-policy');
+      }
+      return;
+    }
     setPublicLegalView(page);
     if (typeof window !== 'undefined') {
-      const targetPath = page === 'privacy' ? '/privacy' : '/terms';
+      const targetPath = '/terms';
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     }
+  };
+
+  const handleNavigateTab = (tab: string) => {
+    if (tab === 'privacy') {
+      if (typeof window !== 'undefined') {
+        window.location.assign('/privacy-policy');
+      }
+      return;
+    }
+    setActiveTab(tab);
   };
 
   const closePublicLegalPage = () => {
@@ -1408,21 +1424,32 @@ export default function App() {
                     { label: 'Account & Monthly Statements', id: 'statements' },
                     { label: 'Subscription & Plans', id: 'subscription' },
                     { label: 'Backup & Restore', id: 'backup' },
-                    { label: 'Privacy & Data Ownership', id: 'privacy' },
+                    { label: 'Privacy Policy', id: 'privacy', href: '/privacy-policy' },
                     { label: 'Terms of Service', id: 'terms' },
                     { label: 'About App', id: 'about' },
-                  ].map((item) => (
-                    <button
-                      key={item.label}
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setProfileMenuOpen(false);
-                      }}
-                      className="w-full text-left px-4 py-2 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 pointer-events-auto transition-colors"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  ].map((item) =>
+                    item.href ? (
+                      <a
+                        key={item.label}
+                        href={item.href}
+                        onClick={() => setProfileMenuOpen(false)}
+                        className="block w-full text-left px-4 py-2 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 pointer-events-auto transition-colors"
+                      >
+                        {item.label}
+                      </a>
+                    ) : (
+                      <button
+                        key={item.label}
+                        onClick={() => {
+                          handleNavigateTab(item.id);
+                          setProfileMenuOpen(false);
+                        }}
+                        className="w-full text-left px-4 py-2 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 pointer-events-auto transition-colors"
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  )}
                   <div className="pt-1 mt-1 border-t border-slate-100 dark:border-slate-800">
                     <button
                       onClick={handleLockApp}
@@ -1624,7 +1651,7 @@ export default function App() {
                   onSwitchBusiness={handleSwitchBusiness}
                   onCreateBusiness={handleCreateBusiness}
                   onDeleteBusiness={handleDeleteBusiness}
-                  onNavigateTab={setActiveTab}
+                  onNavigateTab={handleNavigateTab}
                 />
               )}
 
@@ -1636,7 +1663,7 @@ export default function App() {
                   invoicesCount={invoiceCount}
                   recurringBillsCount={recurringBills.length}
                   onUpdateProfile={handleUpdateProfile}
-                  onNavigateTab={setActiveTab}
+                  onNavigateTab={handleNavigateTab}
                 />
               )}
 
@@ -1649,7 +1676,7 @@ export default function App() {
               )}
 
               {activeTab === 'about' && (
-                <AboutView onBack={() => setActiveTab('settings')} onNavigate={setActiveTab} />
+                <AboutView onBack={() => setActiveTab('settings')} onNavigate={handleNavigateTab} />
               )}
 
               {activeTab === 'help' && (
@@ -1668,7 +1695,7 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
               <button onClick={() => setActiveTab('help')} className="hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors pointer-events-auto">Help & Support</button>
               <span>•</span>
-              <button onClick={() => setActiveTab('privacy')} className="hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors pointer-events-auto">Privacy Policy</button>
+              <a href="/privacy-policy" className="hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors pointer-events-auto">Privacy Policy</a>
               <span>•</span>
               <button onClick={() => setActiveTab('terms')} className="hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors pointer-events-auto">Terms of Service</button>
               <span>•</span>

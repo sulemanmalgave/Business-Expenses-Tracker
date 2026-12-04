@@ -13,7 +13,7 @@ Microsoft's official tool for publishing PWAs to the Microsoft Store is **PWABui
    The app includes:
    - Valid `manifest.webmanifest` with genuine PNG icons (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`).
    - Active Service Worker (`/sw.js`) for offline shell caching.
-   - Standalone public Privacy Policy accessible without login at `/privacy-policy.html` (and `/privacy-policy`).
+   - Standalone public Privacy Policy accessible without login at `/privacy-policy` (and `/privacy-policy.html`).
 
 2. **Generate the Windows Package (MSIX)**:
    - Navigate to [PWABuilder](https://www.pwabuilder.com/).
@@ -33,7 +33,7 @@ Microsoft's official tool for publishing PWAs to the Microsoft Store is **PWABui
    - Fill in **Product details**:
      - Use accurate copy from `microsoft-store/STORE_LISTING.md`.
      - Upload product screenshots.
-     - Provide your standalone public HTTPS Privacy Policy URL (`https://business-expenses-tracker.vercel.app/privacy-policy.html`) and official publisher support email/website.
+     - Provide your standalone public HTTPS Privacy Policy URL (`https://business-expenses-tracker.vercel.app/privacy-policy`) and official publisher support email/website.
    - Under **Packages**, upload the `.msixbundle` downloaded from PWABuilder.
    - Configure **Pricing and availability** (Free base app with external/optional Pro subscriptions via Razorpay/PayPal — verify Microsoft Store policy compliance for external billing in your selected markets).
    - Complete the **Age ratings** questionnaire.
@@ -56,8 +56,8 @@ Microsoft Partner Center also supports submitting a PWA directly using your host
 - [ ] Hosted on live public HTTPS domain (`https://business-expenses-tracker.vercel.app`).
 - [ ] `NODE_ENV=production` enabled and strong `SERVER_INTEGRITY_SECRET` set.
 - [ ] Live Razorpay & PayPal credentials configured on backend (not sandbox/test mode).
-- [ ] Standalone public Privacy Policy returns HTTP 200 without login at `https://business-expenses-tracker.vercel.app/privacy-policy.html`.
-- [ ] Service Worker caches app shell cleanly without hijacking `/privacy-policy.html`.
+- [ ] Standalone public Privacy Policy returns HTTP 200 without login at `https://business-expenses-tracker.vercel.app/privacy-policy`.
+- [ ] Service Worker caches app shell cleanly without hijacking `/privacy-policy` or `/privacy-policy.html`.
 - [ ] Automated test suite (`npx tsx tests/runAllTests.ts`), `npm run build`, and `npm run lint` pass with 0 errors.
 - [ ] No `window.alert`, `window.confirm`, or `window.prompt` calls remain.
 - [ ] Zero API secrets present in client bundle or public endpoints.

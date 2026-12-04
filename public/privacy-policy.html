@@ -10,6 +10,7 @@
     />
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#0F172A" />
+    <link rel="canonical" href="https://business-expenses-tracker.vercel.app/privacy-policy" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png" />
     <style>
       :root {
@@ -76,7 +77,42 @@
       .page-wrap {
         max-width: 900px;
         margin: 0 auto;
-        padding: 32px 20px 56px;
+        padding: 24px 20px 56px;
+      }
+
+      .top-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+        font-size: 13px;
+      }
+
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 13px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        color: var(--text-body);
+        text-decoration: none;
+        font-weight: 600;
+        transition: border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .back-link:hover,
+      .back-link:focus-visible {
+        border-color: var(--accent);
+        color: var(--accent-text);
+        text-decoration: none;
+      }
+
+      .public-tag {
+        font-size: 11.5px;
+        color: var(--text-muted);
       }
 
       .card {
@@ -414,6 +450,11 @@
   </head>
   <body>
     <main class="page-wrap">
+      <div class="top-bar">
+        <a href="/" class="back-link">&larr; Return to App</a>
+        <span class="public-tag">Public Document &bull; No Login Required</span>
+      </div>
+
       <!-- Document Header -->
       <header class="card">
         <div class="header-top">

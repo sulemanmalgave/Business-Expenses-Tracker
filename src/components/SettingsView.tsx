@@ -607,14 +607,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {onNavigateTab && (
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-              <button
-                type="button"
-                onClick={() => onNavigateTab('privacy')}
+              <a
+                href="/privacy-policy"
                 className="px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors pointer-events-auto"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Privacy Policy</span>
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={() => onNavigateTab('backup')}

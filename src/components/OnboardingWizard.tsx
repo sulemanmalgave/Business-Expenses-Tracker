@@ -444,15 +444,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete, 
                 <span>Back</span>
               </button>
             )}
-            {onOpenPrivacy && (
-              <button
-                type="button"
-                onClick={onOpenPrivacy}
-                className="text-[11px] font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
-              >
-                Privacy Policy
-              </button>
-            )}
+            <a
+              href="/privacy-policy"
+              className="text-[11px] font-medium text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
+            >
+              Privacy Policy
+            </a>
           </div>
 
           <div>

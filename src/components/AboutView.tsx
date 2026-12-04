@@ -94,7 +94,7 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
               <span className="inline-block text-[9px] font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded uppercase">November 2026 Release (v1.2.0)</span>
               <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">Production readiness, security hardening, and privacy transparency upgrade:</p>
               <ul className="list-disc pl-5 text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
-                <li>Upgraded Privacy Policy with full local storage, data retention, and Razorpay (India) / PayPal (International) payment processing disclosures, accessible prior to login at <code>/privacy</code>.</li>
+                <li>Upgraded Privacy Policy with full local storage, data retention, and Razorpay (India) / PayPal (International) payment processing disclosures, accessible prior to login at <code>/privacy-policy</code>.</li>
                 <li>Hardened server-side billing verification, entitlement signing, and production-only access controls.</li>
                 <li>Added dedicated Reset Application local data purge across IndexedDB stores (including receipt files) with clear confirmation dialogs.</li>
                 <li>Aligned Free Starter Plan and Pro Monthly / Pro Yearly plan descriptions and quota disclosures across the application.</li>
@@ -112,13 +112,12 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate?.('privacy')}
+            <a
+              href="/privacy-policy"
               className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors pointer-events-auto"
             >
               Privacy Policy
-            </button>
+            </a>
             <button
               type="button"
               onClick={() => onNavigate?.('help')}

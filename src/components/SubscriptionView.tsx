@@ -832,15 +832,12 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             <strong className="text-slate-800 dark:text-slate-200">Data Portability &amp; Billing Privacy:</strong> Your bookkeeping records remain stored locally on your device and can be exported to CSV or JSON at any time, even if you cancel Pro. Payments are processed by{' '}
             <a href="https://razorpay.com/privacy-policy/" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">Razorpay</a> (India) or{' '}
             <a href="https://www.paypal.com/in/legalhub/paypal/privacy-full" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">PayPal</a> (outside India).{' '}
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('privacy')}
-                className="text-blue-600 dark:text-blue-400 underline font-semibold pointer-events-auto"
-              >
-                Read Privacy Policy
-              </button>
-            )}
+            <a
+              href="/privacy-policy"
+              className="text-blue-600 dark:text-blue-400 underline font-semibold pointer-events-auto"
+            >
+              Read Privacy Policy
+            </a>
           </span>
         </div>
         {onNavigateTab && (

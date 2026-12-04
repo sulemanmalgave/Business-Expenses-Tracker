@@ -1332,10 +1332,12 @@ app.post('/api/billing/recover-subscription', async (req: Request, res: Response
 // 4. STANDALONE PUBLIC LEGAL PAGES & SPA SERVING
 // ==========================================
 
-app.get(['/privacy-policy.html', '/privacy-policy'], (_req: Request, res: Response) => {
+app.get(['/privacy-policy', '/privacy-policy/', '/privacy-policy.html', '/privacy', '/privacy/'], (_req: Request, res: Response) => {
   const staticPath = isProd
     ? path.resolve(__dirname, 'dist', 'privacy-policy.html')
     : path.resolve(__dirname, 'public', 'privacy-policy.html');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
   res.sendFile(staticPath);
 });
 
