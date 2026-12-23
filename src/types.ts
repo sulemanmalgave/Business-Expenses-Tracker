@@ -26,14 +26,50 @@ export interface Transaction {
   clientId?: string;
   clientName?: string;
   notes?: string;
-  receipt?: string; // Base64 or IndexedDB object key
+  receipt?: string; // Inline Base64 (legacy) or omitted when receiptRef is stored in IndexedDB receipts store
+  receiptRef?: string; // Key in IndexedDB `receipts` object store
   receiptName?: string;
   isRecurring: boolean;
   recurrencePeriod: RecurrencePeriod;
   isTransfer?: boolean;
   transferToAccount?: string;
+  businessId?: string; // Defaults to 'default' for backward compatibility
+  isInvoice?: boolean;
+  invoiceNumber?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  businessId?: string;
+  docType: 'Invoice' | 'Estimate';
+  docNumber: string;
+  issueDate: string;
+  dueDate: string;
+  clientId?: string;
+  recipientSnapshot: {
+    name: string;
+    companyName?: string;
+    email?: string;
+    phone?: string;
+    billingAddress?: string;
+    gstin?: string;
+  };
+  items: {
+    id: string;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+  }[];
+  subtotal: number;
+  taxRate: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency: string;
+  notes?: string;
+  linkedTransactionId?: string;
+  createdAt: string;
 }
 
 export interface Client {
@@ -49,6 +85,7 @@ export interface Client {
   notes?: string;
   defaultCurrency?: string;
   isArchived?: boolean;
+  businessId?: string;
   createdAt: string;
   updatedAt?: string;
 }
@@ -72,6 +109,7 @@ export interface Category {
   color: string;
   icon: string;
   isCustom?: boolean;
+  businessId?: string;
 }
 
 export interface RecurringBill {
@@ -89,6 +127,7 @@ export interface RecurringBill {
   paymentMethod?: string;
   lastPaidDate?: string;
   isActive: boolean;
+  businessId?: string;
 }
 
 export interface AccountTransfer {
@@ -100,7 +139,20 @@ export interface AccountTransfer {
   date: string;
   description: string;
   notes?: string;
+  businessId?: string;
 }
+
+export type SubscriptionStatusType =
+  | 'free'
+  | 'pending'
+  | 'active'
+  | 'payment_failed'
+  | 'past_due'
+  | 'cancelled'
+  | 'expired'
+  | 'suspended'
+  | 'refunded'
+  | 'failed';
 
 export interface UserProfile {
   businessName: string;
@@ -114,8 +166,10 @@ export interface UserProfile {
   numberFormatPreference?: string;
   onboarded?: boolean;
   billingCountry?: string;
+  workspaceUserId?: string;
+  appLockEnabled?: boolean;
   subscriptionPlan?: 'free' | 'pro_monthly' | 'pro_yearly' | 'FREE' | 'PRO_MONTHLY' | 'PRO_YEARLY';
-  subscriptionStatus?: 'active' | 'expired' | 'cancelled' | 'pending' | 'suspended' | 'failed';
+  subscriptionStatus?: SubscriptionStatusType;
   subscriptionExpiry?: string | null;
   subscriptionId?: string;
   subscriptionProvider?: 'razorpay' | 'paypal' | 'sandbox';

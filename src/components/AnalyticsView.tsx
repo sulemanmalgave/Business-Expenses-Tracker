@@ -19,7 +19,7 @@ import {
 import { Transaction, UserProfile } from '../types';
 import { formatCurrency } from '../utils/financeUtils';
 import { isSubscriptionActive } from '../utils/subscriptionService';
-import { calculateFinancials } from '../utils/financeCalculations';
+import { calculateFinancials, isInternalTransfer } from '../utils/financeCalculations';
 
 interface AnalyticsViewProps {
   transactions: Transaction[];
@@ -76,9 +76,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const isPremium = propIsPremium !== undefined ? propIsPremium : isSubscriptionActive(profile);
   const financials = calculateFinancials(transactions, profile.taxRate);
 
-  // Filter core types
-  const incomeTxs = transactions.filter((t) => t.type === 'income');
-  const expenseTxs = transactions.filter((t) => t.type === 'expense');
+  // Filter core types (excluding internal account transfers)
+  const incomeTxs = transactions.filter((t) => !isInternalTransfer(t) && t.type === 'income');
+  const expenseTxs = transactions.filter((t) => !isInternalTransfer(t) && t.type === 'expense');
 
   const totalIncome = financials.totalIncome;
   const totalExpense = financials.totalExpenses;

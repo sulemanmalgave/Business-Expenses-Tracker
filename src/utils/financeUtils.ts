@@ -38,9 +38,9 @@ export const DEFAULT_CATEGORIES: Category[] = [
 
 export const DEFAULT_PROFILE: UserProfile = {
   businessName: 'Business Workspace',
-  ownerName: 'Finance Manager',
+  ownerName: '',
   currency: 'INR',
-  email: 'finance@business.local',
+  email: '',
   taxRate: 18,
   businessType: 'Small Business / Freelance',
   financialYearStart: 'April',
@@ -368,65 +368,72 @@ export const formatDate = (dateStr: string, dateFormatPreference: string = 'YYYY
   return `${year}-${month}-${day}`; // default YYYY-MM-DD
 };
 
-// CSV Export Builder with comprehensive columns
-export const exportToCSV = (transactions: Transaction[], filename = 'business_transactions.csv') => {
-  const headers = ['ID', 'Type', 'Category', 'Amount', 'Currency', 'Date', 'Description', 'Project', 'Account', 'Payment Method', 'Recurring', 'Notes'];
-  const rows = transactions.map((t) => [
+/**
+ * Neutralizes spreadsheet formula injection (CWE-1236) on text cells starting with =, +, -, @, tab, or CR.
+ * Leaves plain numeric values (e.g. -125.50) untouched.
+ */
+export const neutralizeCsvFormula = (val: unknown): string => {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return String(val);
+  const str = String(val);
+  if (!str) return '';
+  if (/^-?\d+(\.\d+)?$/.test(str.trim())) return str;
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+};
+
+const csvCell = (val: unknown): string => {
+  const safe = neutralizeCsvFormula(val);
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+const CSV_EXPORT_HEADERS = [
+  'ID',
+  'Type',
+  'Category',
+  'Amount',
+  'Currency',
+  'Exchange Rate',
+  'Date',
+  'Description',
+  'Project',
+  'Client Name',
+  'Account',
+  'Payment Method',
+  'Transfer',
+  'Transfer To Account',
+  'Invoice Number',
+  'Recurring',
+  'Notes',
+];
+
+const buildTransactionCsvRow = (t: Transaction): string => {
+  return [
     t.id,
     t.type.toUpperCase(),
     t.category,
-    t.amount.toString(),
+    t.amount,
     t.currency || 'INR',
+    t.exchangeRate ?? 1,
     t.date,
-    t.description.replace(/"/g, '""'),
-    (t.project || '').replace(/"/g, '""'),
-    (t.account || '').replace(/"/g, '""'),
-    (t.paymentMethod || '').replace(/"/g, '""'),
+    t.description,
+    t.project || '',
+    t.clientName || '',
+    t.account || '',
+    t.paymentMethod || '',
+    t.isTransfer ? 'YES' : 'NO',
+    t.transferToAccount || '',
+    t.invoiceNumber || '',
     t.isRecurring ? 'YES' : 'NO',
-    (t.notes || '').replace(/"/g, '""'),
-  ]);
-
-  const csvContent =
-    'data:text/csv;charset=utf-8,' +
-    [headers.join(','), ...rows.map((e) => e.map((val) => `"${val}"`).join(','))].join('\n');
-
-  const encodedUri = encodeURI(csvContent);
-  const link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+    t.notes || '',
+  ]
+    .map(csvCell)
+    .join(',');
 };
 
-// CSV Export for Excel-style compatibility
-export const exportToExcelCSV = (transactions: Transaction[], filename = 'business_transactions_excel.csv') => {
-  // Excel expects UTF-8 BOM byte order mark to parse characters and commas perfectly
-  const headers = ['ID', 'Type', 'Category', 'Amount', 'Currency', 'Date', 'Description', 'Project', 'Account', 'Payment Method', 'Recurring', 'Notes'];
-  const csvRows = [headers.join(',')];
-
-  transactions.forEach((t) => {
-    const row = [
-      t.id,
-      t.type.toUpperCase(),
-      t.category,
-      t.amount,
-      t.currency || 'INR',
-      t.date,
-      `"${t.description.replace(/"/g, '""')}"`,
-      `"${(t.project || '').replace(/"/g, '""')}"`,
-      `"${(t.account || '').replace(/"/g, '""')}"`,
-      `"${(t.paymentMethod || '').replace(/"/g, '""')}"`,
-      t.isRecurring ? 'YES' : 'NO',
-      `"${(t.notes || '').replace(/"/g, '""')}"`,
-    ];
-    csvRows.push(row.join(','));
-  });
-
-  const blob = new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), csvRows.join('\r\n')], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  
+const downloadBlobFile = (blob: Blob, filename: string): void => {
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
   link.setAttribute('href', url);
@@ -434,46 +441,177 @@ export const exportToExcelCSV = (transactions: Transaction[], filename = 'busine
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-// Simple parser for CSV imports
+// CSV Export Builder with comprehensive round-trip columns (uses Blob to avoid data-URL truncation on #, ?, &)
+export const exportToCSV = (transactions: Transaction[], filename = 'business_transactions.csv') => {
+  const csvContent = [
+    CSV_EXPORT_HEADERS.map(csvCell).join(','),
+    ...transactions.map(buildTransactionCsvRow),
+  ].join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  downloadBlobFile(blob, filename);
+};
+
+// CSV Export for Excel-style compatibility (with UTF-8 BOM and revoked object URL)
+export const exportToExcelCSV = (transactions: Transaction[], filename = 'business_transactions_excel.csv') => {
+  const csvContent = [
+    CSV_EXPORT_HEADERS.map(csvCell).join(','),
+    ...transactions.map(buildTransactionCsvRow),
+  ].join('\r\n');
+
+  const blob = new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), csvContent], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  downloadBlobFile(blob, filename);
+};
+
+/**
+ * Full RFC 4180 CSV parser handling quoted commas, escaped quotes (""), empty columns (,,),
+ * UTF-8 BOM, CRLF/LF newlines, and multi-line quoted cells.
+ */
+export const parseCsvRows = (input: string): string[][] => {
+  const text = input.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  return rows.filter((r) => r.some((cell) => cell.trim() !== ''));
+};
+
+const stripFormulaPrefix = (val: string): string => {
+  // Undo formula-neutralization apostrophe added during export only when followed by formula trigger
+  if (/^'[=+\-@\t\r]/.test(val)) return val.slice(1);
+  return val;
+};
+
+// RFC 4180 parser for CSV imports preserving all round-trip columns
 export const parseCSVData = (text: string): Partial<Transaction>[] => {
   try {
-    const lines = text.split(/\r?\n/);
-    if (lines.length <= 1) return [];
+    const rows = parseCsvRows(text);
+    if (rows.length <= 1) return [];
+
+    const headers = rows[0].map((h) => h.trim().toLowerCase());
+    const findIdx = (...patterns: string[]) =>
+      headers.findIndex((h) => patterns.some((p) => h === p || h.includes(p)));
+
+    const idIdx = findIdx('id', 'transaction id');
+    const amtIdx = findIdx('amount', 'total', 'value');
+    const typeIdx = findIdx('type');
+    const catIdx = findIdx('category');
+    const dateIdx = findIdx('date');
+    const descIdx = findIdx('description', 'desc', 'memo');
+    const currIdx = findIdx('currency');
+    const rateIdx = findIdx('exchange rate', 'exchangerate');
+    const projIdx = findIdx('project');
+    const clientIdx = findIdx('client name', 'client');
+    const acctIdx = findIdx('account');
+    const methodIdx = findIdx('payment method', 'paymentmethod', 'method');
+    const transferIdx = findIdx('transfer');
+    const transferToIdx = findIdx('transfer to account', 'transfertoaccount', 'counterparty');
+    const invoiceIdx = findIdx('invoice number', 'invoicenumber');
+    const recurringIdx = findIdx('recurring');
+    const notesIdx = findIdx('notes', 'note');
+
+    if (amtIdx === -1) {
+      console.warn('CSV import missing required "Amount" column.');
+      return [];
+    }
 
     const result: Partial<Transaction>[] = [];
-    const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, '').toLowerCase());
 
-    const amtIdx = headers.findIndex((h) => h.includes('amount'));
-    const typeIdx = headers.findIndex((h) => h.includes('type'));
-    const catIdx = headers.findIndex((h) => h.includes('category'));
-    const dateIdx = headers.findIndex((h) => h.includes('date'));
-    const descIdx = headers.findIndex((h) => h.includes('description') || h.includes('desc'));
+    for (let i = 1; i < rows.length; i++) {
+      const cells = rows[i].map((c) => stripFormulaPrefix(c.trim()));
+      const rawAmt = (cells[amtIdx] || '').replace(/[^0-9.\-]/g, '');
+      const parsedAmount = parseFloat(rawAmt);
+      if (!isFinite(parsedAmount) || parsedAmount === 0) {
+        continue;
+      }
 
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
+      const rawType = (typeIdx >= 0 ? cells[typeIdx] : '').toLowerCase();
+      const typeStr: 'income' | 'expense' = rawType.includes('income') || rawType === 'in' || rawType === 'credit'
+        ? 'income'
+        : 'expense';
 
-      // Handle quotes with commas
-      const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || line.split(',');
-      const cells = matches.map((c) => c.trim().replace(/^["']|["']$/g, ''));
+      const category = (catIdx >= 0 && cells[catIdx]) || (typeStr === 'income' ? 'Client Services' : 'Other Expenses');
+      const dateStr = (dateIdx >= 0 && cells[dateIdx]) || new Date().toISOString().split('T')[0];
+      const description = (descIdx >= 0 && cells[descIdx]) || 'Imported Transaction';
+      const rawRate = rateIdx >= 0 ? parseFloat(cells[rateIdx] || '') : NaN;
+      const isTransferRaw = transferIdx >= 0 && /^(yes|true|1)$/i.test(cells[transferIdx] || '');
+      const transferTo = transferToIdx >= 0 && cells[transferToIdx] ? cells[transferToIdx] : undefined;
+      const isRecurringRaw = recurringIdx >= 0 && /^(yes|true|1)$/i.test(cells[recurringIdx] || '');
 
-      const amount = parseFloat(cells[amtIdx]) || 0;
-      const typeStr = cells[typeIdx]?.toLowerCase() === 'income' ? 'income' : 'expense';
-      const category = cells[catIdx] || (typeStr === 'income' ? 'Client Services' : 'Other Expenses');
-      const dateStr = cells[dateIdx] || new Date().toISOString().split('T')[0];
-      const description = cells[descIdx] || 'Imported Transaction';
-
-      result.push({
+      const entry: Partial<Transaction> = {
         type: typeStr,
-        amount: Math.abs(amount),
+        amount: Math.abs(parsedAmount),
+        currency: currIdx >= 0 && cells[currIdx] ? cells[currIdx].toUpperCase() : undefined,
+        exchangeRate: isFinite(rawRate) && rawRate > 0 ? rawRate : 1,
         category,
         date: dateStr,
         description,
-        isRecurring: false,
-        recurrencePeriod: 'none',
-      });
+        project: projIdx >= 0 && cells[projIdx] ? cells[projIdx] : undefined,
+        clientName: clientIdx >= 0 && cells[clientIdx] ? cells[clientIdx] : undefined,
+        account: acctIdx >= 0 && cells[acctIdx] ? cells[acctIdx] : undefined,
+        paymentMethod: methodIdx >= 0 && cells[methodIdx] ? cells[methodIdx] : undefined,
+        isTransfer: isTransferRaw || Boolean(transferTo),
+        transferToAccount: transferTo,
+        invoiceNumber: invoiceIdx >= 0 && cells[invoiceIdx] ? cells[invoiceIdx] : undefined,
+        isRecurring: isRecurringRaw,
+        recurrencePeriod: isRecurringRaw ? 'monthly' : 'none',
+        notes: notesIdx >= 0 && cells[notesIdx] ? cells[notesIdx] : undefined,
+      };
+
+      if (idIdx >= 0 && cells[idIdx]) {
+        entry.id = cells[idIdx];
+      }
+
+      result.push(entry);
     }
     return result;
   } catch (err) {

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { Transaction, UserProfile } from '../types';
-import { roundMoney } from '../utils/financeCalculations';
+import { roundMoney, isInternalTransfer } from '../utils/financeCalculations';
+import { DEFAULT_CURRENCIES } from '../utils/financeUtils';
 
 interface GroupedData {
   label: string;
@@ -17,6 +18,12 @@ interface VisualChartProps {
   profile?: UserProfile;
 }
 
+function getCurrencySymbol(codeOrSymbol?: string): string {
+  if (!codeOrSymbol) return '₹';
+  const match = DEFAULT_CURRENCIES.find((c) => c.code === codeOrSymbol.toUpperCase());
+  return match ? match.symbol : codeOrSymbol;
+}
+
 export const VisualChart: React.FC<VisualChartProps> = ({
   transactions,
   type = 'incomeVsExpense',
@@ -24,7 +31,7 @@ export const VisualChart: React.FC<VisualChartProps> = ({
   currency: rawCurrency,
   profile,
 }) => {
-  const currency = profile?.currency || rawCurrency || '$';
+  const currency = getCurrencySymbol(profile?.currency || rawCurrency || 'INR');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   if (transactions.length === 0) {
@@ -51,7 +58,7 @@ export const VisualChart: React.FC<VisualChartProps> = ({
   };
 
   if (type === 'incomeVsExpense') {
-    // Group last 6 months or 7 days. Let's do last 6 calendar months based on current year or existing data
+    // Group last 6 calendar months based on current year
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     
     // Group transactions by month of their date
@@ -70,13 +77,21 @@ export const VisualChart: React.FC<VisualChartProps> = ({
     }
 
     transactions.forEach((tx) => {
-      if (!tx.date) return;
-      if (tx.isTransfer || (tx.category && (tx.category.toLowerCase() === 'transfer' || tx.category.toLowerCase() === 'account transfer'))) return;
-      const txDate = new Date(tx.date);
-      if (isNaN(txDate.getTime())) return;
-      
-      const txMonthIdx = txDate.getMonth();
-      const txYear = txDate.getFullYear();
+      if (!tx.date || isInternalTransfer(tx)) return;
+      const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(tx.date);
+      let txYear: number;
+      let txMonthIdx: number;
+      if (isoMatch) {
+        txYear = Number(isoMatch[1]);
+        txMonthIdx = Number(isoMatch[2]) - 1;
+        if (txMonthIdx < 0 || txMonthIdx > 11) return;
+      } else {
+        const txDate = new Date(tx.date);
+        if (isNaN(txDate.getTime())) return;
+        txYear = txDate.getFullYear();
+        txMonthIdx = txDate.getMonth();
+      }
+
       const label = `${months[txMonthIdx]} ${txYear.toString().slice(-2)}`;
 
       if (monthlyGroups[label] !== undefined) {
@@ -284,12 +299,7 @@ export const VisualChart: React.FC<VisualChartProps> = ({
 
   // CATEGORY BREAKDOWN PIE / DONUT CHART
   // Filter transactions of requested type and exclude internal transfers
-  const targetTxs = transactions.filter((t) => {
-    if (t.isTransfer || (t.category && (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer'))) {
-      return false;
-    }
-    return t.type === transactionTypeFilter;
-  });
+  const targetTxs = transactions.filter((t) => !isInternalTransfer(t) && t.type === transactionTypeFilter);
   const totalsByCategory: Record<string, number> = {};
   let overallTotal = 0;
 

@@ -49,14 +49,15 @@ export const PLAN_METADATA: Record<SubscriptionPlanCode, PlanMetadata> = {
     tagline: 'Comprehensive financial reporting, automated statements & workflows',
     features: [
       'Everything in Free included',
+      'App Lock (6-digit PIN workspace protection)',
       'Advanced financial reports',
       'Detailed PDF account statements',
       'Monthly and custom-period income and expense statements',
       'Client and project profitability reports',
-      'Batch receipt OCR',
+      'Batch receipt attachments & entry assistant',
       'Recurring bills and cash-flow forecasting',
       'Advanced analytics and report filters',
-      'Advanced invoice features',
+      'Unlimited invoices, clients, transactions & businesses',
     ],
   },
   pro_yearly: {
@@ -67,7 +68,7 @@ export const PLAN_METADATA: Record<SubscriptionPlanCode, PlanMetadata> = {
       'Everything in Pro Monthly included',
       'Save ~16% compared to monthly billing',
       '12-month lock-in against subscription price changes',
-      'Priority offline backup synchronization & support',
+      'Priority support',
     ],
   },
 };
@@ -131,6 +132,20 @@ export const REGIONAL_PRICING: Record<'IN' | 'INTL', Record<'pro_monthly' | 'pro
 };
 
 /**
+ * Parses an expiry string into a UTC epoch timestamp.
+ * Date-only values (YYYY-MM-DD) are treated as end-of-day UTC (23:59:59.999Z)
+ * so subscribers keep their full paid calendar day across all timezones (e.g. India UTC+5:30).
+ */
+export function parseExpiryTimestampMs(expiry?: string | null): number {
+  if (!expiry || typeof expiry !== 'string') return NaN;
+  const trimmed = expiry.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Date.parse(`${trimmed}T23:59:59.999Z`);
+  }
+  return Date.parse(trimmed);
+}
+
+/**
  * Reliably detects likely billing country without relying only on IP geolocation.
  * Checks system timezone (Asia/Kolkata), language locale (en-IN), or profile preference.
  */
@@ -155,7 +170,7 @@ export function detectLikelyBillingCountry(savedCountry?: string, currency?: str
         return 'IN';
       }
     }
-  } catch (_) {
+  } catch {
     // Ignore detection error and fallback to INTL
   }
 
@@ -181,7 +196,7 @@ export type CanonicalPlanCode = 'FREE' | 'PRO_MONTHLY' | 'PRO_YEARLY';
 /**
  * Exact, enforceable Free plan usage quotas:
  * - 50 Active Transactions (Pro: Unlimited)
- * - 3 Client Profiles (Pro: Unlimited)
+ * - 5 Client Profiles (Pro: Unlimited)
  * - 3 Invoices (Pro: Unlimited)
  * - 1 Recurring Bill (Pro: Unlimited)
  * - 1 Workspace / Entity (Pro: Multiple)
@@ -229,7 +244,8 @@ export function isTestSubscriptionRecord(profile?: UserProfile | null): boolean 
   if (
     subId.startsWith('sub_dev_') ||
     subId.startsWith('sub_test_') ||
-    subId.startsWith('sub_offline_test_')
+    subId.startsWith('sub_offline_test_') ||
+    subId.startsWith('sub_mock_')
   ) {
     return true;
   }
@@ -250,8 +266,8 @@ export function sanitizeRestoredProfile(
   return {
     ...currentProfile,
     businessName: restoredProfile.businessName || currentProfile.businessName,
-    ownerName: restoredProfile.ownerName || currentProfile.ownerName,
-    email: restoredProfile.email || currentProfile.email,
+    ownerName: restoredProfile.ownerName ?? currentProfile.ownerName,
+    email: restoredProfile.email ?? currentProfile.email,
     currency: restoredProfile.currency || currentProfile.currency,
     taxRate: typeof restoredProfile.taxRate === 'number' ? restoredProfile.taxRate : currentProfile.taxRate,
     businessType: restoredProfile.businessType ?? currentProfile.businessType,
@@ -259,7 +275,9 @@ export function sanitizeRestoredProfile(
     dateFormatPreference: restoredProfile.dateFormatPreference ?? currentProfile.dateFormatPreference,
     numberFormatPreference: restoredProfile.numberFormatPreference ?? currentProfile.numberFormatPreference,
     onboarded: true,
-    // Always preserve current verified subscription state
+    // Always preserve current verified subscription state & device security settings
+    workspaceUserId: currentProfile.workspaceUserId,
+    appLockEnabled: currentProfile.appLockEnabled,
     billingCountry: currentProfile.billingCountry,
     subscriptionPlan: currentProfile.subscriptionPlan,
     subscriptionStatus: currentProfile.subscriptionStatus,
@@ -277,10 +295,10 @@ export function sanitizeRestoredProfile(
 
 /**
  * Checks if user's subscription is actively entitled to Pro capabilities.
- * Strictly verifies status against server/provider states:
- * - Active: Valid Pro (must have non-expired date)
- * - Cancelled with future expiry date: Valid Pro until expiry date (grace period)
- * - Free, Expired, suspended, pending, failed, or unverified: Returns false (reverts to Free)
+ * Strictly evaluates status against verified server/provider states:
+ * - active: Valid Pro (must have non-expired date)
+ * - cancelled (or cancelAtPeriodEnd) with future expiry date: Valid Pro through paid period end
+ * - free, expired, suspended, pending, payment_failed, past_due, failed, refunded, unverified: Returns false
  * - In production builds, development/sandbox test records are rejected.
  */
 export function isSubscriptionActive(
@@ -290,9 +308,6 @@ export function isSubscriptionActive(
   if (!profile) return false;
 
   const rawPlan = (profile.subscriptionPlan || 'free').toLowerCase();
-  if (rawPlan === 'free' || !rawPlan) return false;
-
-  // Must be recognized Pro plan
   if (rawPlan !== 'pro_monthly' && rawPlan !== 'pro_yearly') {
     return false;
   }
@@ -304,28 +319,36 @@ export function isSubscriptionActive(
 
   const status = (profile.subscriptionStatus || 'expired').toLowerCase();
 
-  // Expired, pending, failed, unverified statuses are NEVER active
-  if (!status || status === 'expired' || status === 'pending' || status === 'failed' || status === 'unverified') {
+  const nonActiveStatuses = new Set([
+    '',
+    'free',
+    'expired',
+    'pending',
+    'failed',
+    'payment_failed',
+    'past_due',
+    'suspended',
+    'refunded',
+    'unverified',
+  ]);
+  if (nonActiveStatuses.has(status)) {
     return false;
   }
 
-  // If subscription was cancelled (or marked cancelAtPeriodEnd), remain Pro until expiry date
   if (status === 'cancelled' || profile.cancelAtPeriodEnd) {
     if (profile.subscriptionExpiry) {
-      const expiryTime = new Date(profile.subscriptionExpiry).getTime();
+      const expiryTime = parseExpiryTimestampMs(profile.subscriptionExpiry);
       return !isNaN(expiryTime) && expiryTime > Date.now();
     }
     return false;
   }
 
-  // Active status is required
   if (status !== 'active') return false;
 
-  // Verify expiry date if specified
   if (profile.subscriptionExpiry) {
-    const expiryTime = new Date(profile.subscriptionExpiry).getTime();
-    if (!isNaN(expiryTime) && expiryTime <= Date.now()) {
-      return false; // Expired
+    const expiryTime = parseExpiryTimestampMs(profile.subscriptionExpiry);
+    if (isNaN(expiryTime) || expiryTime <= Date.now()) {
+      return false;
     }
   }
 
@@ -333,9 +356,8 @@ export function isSubscriptionActive(
 }
 
 /**
- * Development test mechanism to toggle between Free Plan and Verified Pro states
- * for testing and QA verification without requiring live payment transactions.
- * Disabled in production builds.
+ * Development-only test mechanism calling the dev backend endpoint.
+ * Never activates Pro offline and is completely disabled in production builds.
  */
 export async function setDevTestPlan(
   plan: 'FREE' | 'PRO_MONTHLY' | 'PRO_YEARLY',
@@ -354,10 +376,14 @@ export async function setDevTestPlan(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ plan, country }),
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(`Failed to set test plan (${res.status})`);
+      return {
+        success: false,
+        profileUpdates: {},
+        message: data.error || `Dev billing tools rejected request (${res.status}).`,
+      };
     }
-    const data = await res.json();
     if (plan === 'FREE') {
       return {
         success: true,
@@ -368,57 +394,34 @@ export async function setDevTestPlan(
           subscriptionId: undefined,
           cancelAtPeriodEnd: false,
         },
-        message: data.message || 'Switched to Free Plan (Test Mode)',
-      };
-    } else {
-      return {
-        success: true,
-        profileUpdates: {
-          subscriptionPlan: data.plan,
-          subscriptionStatus: 'active',
-          subscriptionExpiry: data.subscription.expiryDate,
-          subscriptionId: data.subscription.subscriptionId,
-          cancelAtPeriodEnd: false,
-        },
-        message: data.message || `Switched to ${data.plan} (Test Mode)`,
+        message: data.message || 'Switched to Free Plan (Dev Mode)',
       };
     }
+    return {
+      success: true,
+      profileUpdates: {
+        subscriptionPlan: data.plan,
+        subscriptionStatus: 'active',
+        subscriptionExpiry: data.subscription.expiryDate,
+        subscriptionId: data.subscription.subscriptionId,
+        subscriptionProvider: data.subscription.provider,
+        subscriptionSignature: data.subscription.signature,
+        cancelAtPeriodEnd: false,
+      },
+      message: data.message || `Switched to ${data.plan} (Dev Mode)`,
+    };
   } catch (err: any) {
-    // Local offline test fallback
-    if (plan === 'FREE') {
-      return {
-        success: true,
-        profileUpdates: {
-          subscriptionPlan: 'free',
-          subscriptionStatus: 'expired',
-          subscriptionExpiry: undefined,
-          subscriptionId: undefined,
-          cancelAtPeriodEnd: false,
-        },
-        message: 'Switched to Free Plan (Offline Test Mode)',
-      };
-    } else {
-      const isYearly = plan === 'PRO_YEARLY';
-      const expiryDate = new Date();
-      expiryDate.setDate(expiryDate.getDate() + (isYearly ? 365 : 30));
-      return {
-        success: true,
-        profileUpdates: {
-          subscriptionPlan: isYearly ? 'pro_yearly' : 'pro_monthly',
-          subscriptionStatus: 'active',
-          subscriptionExpiry: expiryDate.toISOString().split('T')[0],
-          subscriptionId: `sub_offline_test_${Date.now()}`,
-          cancelAtPeriodEnd: false,
-        },
-        message: `Switched to ${plan} (Offline Test Mode)`,
-      };
-    }
+    return {
+      success: false,
+      profileUpdates: {},
+      message: err?.message || 'Unable to reach development billing endpoint.',
+    };
   }
 }
 
 /**
  * Consistent entitlement system across all application features.
- * Free plan keeps core capabilities unrestricted. Pro plan unlocks advanced features.
+ * Free plan keeps core capabilities, CSV export, backup/restore, and record access unrestricted forever.
  */
 export type AppFeature =
   | 'income_tracking'
@@ -432,6 +435,7 @@ export type AppFeature =
   | 'excel_export'
   | 'backup_restore'
   | 'pdf_reports'
+  | 'app_lock'
   | 'unlimited_transactions'
   | 'advanced_reports'
   | 'pdf_account_statements'
@@ -480,7 +484,7 @@ export function checkFeatureEntitlement(
     return { allowed: true, plan, requiresUpgrade: false };
   }
 
-  // 1. Core Free Features (Always 100% free and never blocked)
+  // 1. Core Free Features (Always 100% free and never blocked, even after expiry)
   const alwaysFreeFeatures: AppFeature[] = [
     'income_tracking',
     'expense_tracking',
@@ -511,7 +515,7 @@ export function checkFeatureEntitlement(
       current: count,
       requiresUpgrade: !allowed,
       message: !allowed
-        ? `Free plan quota of ${FREE_LIMITS.transactions} transactions reached. Upgrade to Pro for unlimited records.`
+        ? `Free plan quota of ${FREE_LIMITS.transactions} transactions reached. Existing records stay readable and exportable. Upgrade to Pro for unlimited records.`
         : undefined,
     };
   }
@@ -528,7 +532,7 @@ export function checkFeatureEntitlement(
       current: count,
       requiresUpgrade: !allowed,
       message: !allowed
-        ? `Free plan is limited to ${FREE_LIMITS.clients} clients. Upgrade to Pro for unlimited client directory and profitability analytics.`
+        ? `Free plan is limited to ${FREE_LIMITS.clients} active clients. Upgrade to Pro for unlimited client directory and profitability analytics.`
         : undefined,
     };
   }
@@ -587,17 +591,18 @@ export function checkFeatureEntitlement(
   // 7. Pro Gated Features
   if (!isPro) {
     const featureLabels: Partial<Record<AppFeature, string>> = {
+      app_lock: '6-digit PIN App Lock workspace protection is a Pro feature.',
       advanced_reports: 'Advanced financial reports and comprehensive P&L analytics are a Pro feature.',
-      pdf_account_statements: 'Generating bank-grade printable PDF account statements is a Pro feature.',
+      pdf_account_statements: 'Generating printable PDF account statements is a Pro feature.',
       custom_date_statements: 'Generating custom-period and custom date range statements is a Pro feature.',
       custom_period_statements: 'Monthly and custom-period income and expense statements are a Pro feature.',
       client_project_profitability: 'Client and project profitability analytics are a Pro feature.',
       project_profitability: 'Deep project & client profitability breakdown is a Pro feature.',
-      batch_receipt_ocr: 'Batch receipt OCR and automated expense extraction is a Pro feature.',
-      receipt_attachments: 'Receipt attachment & batch image ingest is a Pro feature.',
+      batch_receipt_ocr: 'Batch receipt import and entry assistant is a Pro feature.',
+      receipt_attachments: 'Attaching new receipt images or PDFs is a Pro feature. Existing attachments remain viewable and downloadable.',
       recurring_income: 'Automated recurring income scheduling is a Pro feature.',
       recurring_expenses: 'Automated recurring bill obligations are a Pro feature.',
-      advanced_analytics: 'Advanced analytics, predictive trends, and report filters are a Pro feature.',
+      advanced_analytics: 'Advanced analytics, trends, and report filters are a Pro feature.',
       advanced_invoices: 'Advanced invoice customization, payment tracking, and tax summaries are a Pro feature.',
     };
 
@@ -618,13 +623,14 @@ export function checkFeatureEntitlement(
 export function isFeatureAllowed(
   profile: UserProfile,
   feature: AppFeature,
-  currentCount: number = 0
+  currentCount?: number
 ): { allowed: boolean; message?: string } {
   const result = checkFeatureEntitlement(profile, feature, {
     transactions: currentCount,
     clients: currentCount,
     invoices: currentCount,
     recurringBills: currentCount,
+    businesses: currentCount,
   });
   return { allowed: result.allowed, message: result.message };
 }
@@ -659,6 +665,7 @@ export interface VerifyPaymentPayload {
   planCode: 'pro_monthly' | 'pro_yearly';
   billingCountry: string;
   provider: 'razorpay' | 'paypal' | 'sandbox';
+  userId?: string;
   token?: string;
   razorpay_payment_id?: string;
   razorpay_subscription_id?: string;
@@ -670,6 +677,7 @@ export interface VerifyPaymentPayload {
 
 export interface VerifyPaymentResult {
   success: boolean;
+  idempotentRetry?: boolean;
   subscription?: {
     subscriptionId: string;
     planCode: 'pro_monthly' | 'pro_yearly';
@@ -677,12 +685,29 @@ export interface VerifyPaymentResult {
     currency: 'INR' | 'USD';
     amount: number;
     interval: 'month' | 'year';
-    status: 'active';
+    status: 'active' | 'cancelled';
     startDate: string;
     expiryDate: string;
     provider: 'razorpay' | 'paypal' | 'sandbox';
     signature: string;
   };
+  error?: string;
+}
+
+export interface CheckSubscriptionStatusResult {
+  success: boolean;
+  uncertain?: boolean;
+  subscription?: {
+    subscriptionId: string;
+    planCode: 'pro_monthly' | 'pro_yearly';
+    status: string;
+    expiryDate?: string;
+    cancelAtPeriodEnd?: boolean;
+    provider?: 'razorpay' | 'paypal' | 'sandbox';
+    signature?: string;
+    lastVerifiedAt?: string;
+  };
+  providerStatus?: string;
   error?: string;
 }
 
@@ -693,6 +718,7 @@ export interface VerifyPaymentResult {
 export async function createCheckoutSession(params: {
   planCode: 'pro_monthly' | 'pro_yearly';
   billingCountry: string;
+  userId?: string;
   customerEmail?: string;
   customerName?: string;
 }): Promise<CheckoutSessionResponse> {
@@ -714,7 +740,7 @@ export async function createCheckoutSession(params: {
 
 /**
  * Verifies the payment or subscription proof on the server.
- * Never grants Pro unless the backend cryptographically verifies the provider signature.
+ * Never grants Pro unless the backend cryptographically verifies the provider signature and API status.
  */
 export async function verifyPaymentOnServer(payload: VerifyPaymentPayload): Promise<VerifyPaymentResult> {
   const response = await fetch('/api/billing/verify-payment', {
@@ -732,16 +758,25 @@ export async function verifyPaymentOnServer(payload: VerifyPaymentPayload): Prom
 }
 
 /**
- * Cancels a subscription at period end via server.
+ * Cancels a subscription at period end via server with ownership signature proof.
  */
 export async function cancelSubscriptionOnServer(
   subscriptionId: string,
-  provider?: 'razorpay' | 'paypal' | 'sandbox'
-): Promise<{ success: boolean; expiryDate?: string; error?: string }> {
+  provider?: 'razorpay' | 'paypal' | 'sandbox',
+  signature?: string
+): Promise<{
+  success: boolean;
+  cancelAtPeriodEnd?: boolean;
+  expiryDate?: string;
+  providerCancelled?: boolean;
+  subscription?: VerifyPaymentResult['subscription'];
+  message?: string;
+  error?: string;
+}> {
   const response = await fetch('/api/billing/cancel-subscription', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscriptionId, provider }),
+    body: JSON.stringify({ subscriptionId, provider, signature }),
   });
 
   if (!response.ok) {
@@ -755,11 +790,14 @@ export async function cancelSubscriptionOnServer(
 /**
  * Recovers an existing subscription using a verified Subscription ID.
  */
-export async function recoverSubscriptionOnServer(identifier: string): Promise<VerifyPaymentResult> {
+export async function recoverSubscriptionOnServer(
+  identifier: string,
+  userId?: string
+): Promise<VerifyPaymentResult> {
   const response = await fetch('/api/billing/recover-subscription', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identifier }),
+    body: JSON.stringify({ identifier, userId }),
   });
 
   if (!response.ok) {
@@ -771,22 +809,43 @@ export async function recoverSubscriptionOnServer(identifier: string): Promise<V
 }
 
 /**
- * Checks subscription standing directly against provider APIs without webhooks.
+ * Checks subscription standing against the persistent billing DB and provider APIs.
+ * Returns { uncertain: true } on HTTP 503 or network errors so valid subscribers are never downgraded transiently.
  */
 export async function checkSubscriptionStatusOnServer(
   subscriptionId: string,
-  provider?: 'razorpay' | 'paypal' | 'sandbox'
-): Promise<{ success: boolean; subscription?: any; providerStatus?: string; error?: string }> {
+  provider?: 'razorpay' | 'paypal' | 'sandbox',
+  signature?: string
+): Promise<CheckSubscriptionStatusResult> {
   const response = await fetch('/api/billing/check-subscription-status', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscriptionId, provider }),
+    body: JSON.stringify({ subscriptionId, provider, signature }),
   });
 
-  if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.error || 'Failed to check subscription status');
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 503 || data.uncertain) {
+    return {
+      success: false,
+      uncertain: true,
+      error: data.error || 'Subscription verification is temporarily unavailable.',
+    };
   }
 
-  return response.json();
+  if (!response.ok) {
+    if (response.status === 404) {
+      return {
+        success: false,
+        uncertain: false,
+        error: data.error || 'Subscription not found.',
+      };
+    }
+    return {
+      success: false,
+      uncertain: true,
+      error: data.error || `Failed to check subscription status (${response.status})`,
+    };
+  }
+
+  return data;
 }

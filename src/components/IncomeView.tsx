@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Transaction, Category, UserProfile, RecurrencePeriod, Client } from '../types';
 import { DEFAULT_CURRENCIES, formatCurrency } from '../utils/financeUtils';
-import { validateTransaction, roundMoney } from '../utils/financeCalculations';
+import { validateTransaction, roundMoney, isInternalTransfer } from '../utils/financeCalculations';
 import { FREE_LIMITS } from '../utils/subscriptionService';
 import { ClientSelector } from './ClientSelector';
 
@@ -27,6 +27,9 @@ interface IncomeViewProps {
   profile: UserProfile;
   clients?: Client[];
   globalSearchQuery?: string;
+  autoOpenForm?: boolean;
+  initialClient?: { id?: string; name: string } | null;
+  onAutoOpenHandled?: () => void;
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   onEditTransaction: (id: string, updated: Partial<Transaction>) => void;
   onDeleteTransaction: (id: string) => void;
@@ -42,6 +45,9 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   profile,
   clients = [],
   globalSearchQuery,
+  autoOpenForm = false,
+  initialClient = null,
+  onAutoOpenHandled,
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
@@ -95,7 +101,27 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
 
   const incomeCategories = categories.filter((c) => c.type === 'income');
 
-  // Extract unique projects
+  useEffect(() => {
+    if (!autoOpenForm) return;
+    if (!isPremium && transactions.length >= FREE_LIMITS.transactions) {
+      onUpgradeTrigger?.(
+        `Free plan quota of ${FREE_LIMITS.transactions} transactions reached. Upgrade to Pro for unlimited transactions.`
+      );
+      onAutoOpenHandled?.();
+      return;
+    }
+    setEditingTx(null);
+    setCurrency(profile.currency);
+    setSelectedCat(incomeCategories[0]?.name || '');
+    if (initialClient) {
+      setSelectedClientId(initialClient.id || '');
+      setSelectedClientName(initialClient.name);
+      setProject(initialClient.name);
+    }
+    setShowAddModal(true);
+    onAutoOpenHandled?.();
+  }, [autoOpenForm]);
+
   const existingProjects = Array.from(
     new Set(
       transactions
@@ -104,13 +130,8 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
     )
   );
 
-  // Filter logic
-  const incomes = transactions.filter((t) => {
-    if (t.isTransfer || (t.category && (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer'))) {
-      return false;
-    }
-    return t.type === 'income';
-  });
+  // Exclude internal transfers consistently via shared predicate
+  const incomes = transactions.filter((t) => !isInternalTransfer(t) && t.type === 'income');
 
   const filteredIncomes = incomes.filter((t) => {
     const matchesSearch = 
@@ -445,7 +466,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                     {tx.paymentMethod || 'Bank Transfer'}
                   </td>
                   <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                    +{formatCurrency(tx.amount, profile.currency, profile.numberFormatPreference)}
+                    +{formatCurrency(tx.amount, tx.currency || profile.currency, profile.numberFormatPreference)}
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1">
@@ -736,7 +757,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                   Are you sure you want to delete <strong className="text-slate-800 dark:text-slate-200">"{confirmDeleteTx.description}"</strong>?
                 </p>
                 <div className="mt-2 py-2 px-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl text-xs font-mono font-bold text-emerald-600">
-                  +{formatCurrency(confirmDeleteTx.amount, profile.currency, profile.numberFormatPreference)} • {confirmDeleteTx.date}
+                  +{formatCurrency(confirmDeleteTx.amount, confirmDeleteTx.currency || profile.currency, profile.numberFormatPreference)} • {confirmDeleteTx.date}
                 </div>
               </div>
               <div className="flex items-center justify-end gap-2 pt-2">

@@ -18,8 +18,9 @@ import {
 import { 
   AuthRecord, 
   getAuthRecord, 
+  getPinLockoutStatus,
   setupCredentials, 
-  verifyPin, 
+  verifyPinDetailed, 
   recoverPinWithAnswer 
 } from '../utils/authService';
 
@@ -28,6 +29,7 @@ interface AuthScreenProps {
   initialUserName?: string;
   onOpenPrivacy?: () => void;
   onOpenTerms?: () => void;
+  onFactoryResetWorkspace?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ 
@@ -35,6 +37,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialUserName = '',
   onOpenPrivacy,
   onOpenTerms,
+  onFactoryResetWorkspace,
 }) => {
   const [authRecord, setAuthRecord] = useState<AuthRecord | null>(null);
   const [isNewUser, setIsNewUser] = useState<boolean>(true);
@@ -53,6 +56,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [shakeError, setShakeError] = useState<boolean>(false);
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
+  const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
 
   // Recovery modal state
   const [showRecovery, setShowRecovery] = useState<boolean>(false);
@@ -61,8 +65,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [confirmRecoveryPin, setConfirmRecoveryPin] = useState<string>('');
   const [recoveryError, setRecoveryError] = useState<string>('');
   const [recoverySuccess, setRecoverySuccess] = useState<boolean>(false);
+  const [factoryResetText, setFactoryResetText] = useState<string>('');
 
-  // Load existing credentials on mount
+  // Load existing credentials and lockout status on mount
   useEffect(() => {
     const record = getAuthRecord();
     if (record && record.isConfigured) {
@@ -74,14 +79,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setRegName(initialUserName);
       }
     }
+    const status = getPinLockoutStatus();
+    setFailedAttempts(status.failedAttempts);
+    setLockoutSeconds(status.retryAfterSeconds);
   }, [initialUserName]);
+
+  // Countdown timer while temporarily locked out
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      const status = getPinLockoutStatus();
+      setLockoutSeconds(status.retryAfterSeconds);
+      if (!status.lockedOut) {
+        setErrorMessage('');
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
 
   // Handle hardware keyboard events when on login screen
   useEffect(() => {
     if (isNewUser || showRecovery) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if typing in another input element
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
         return;
       }
@@ -100,42 +120,47 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isNewUser, showRecovery, loginPin]);
+  }, [isNewUser, showRecovery, loginPin, lockoutSeconds]);
 
   // Auto-submit login PIN when 6 digits are entered
   useEffect(() => {
-    if (!isNewUser && loginPin.length === 6 && !isVerifying) {
+    if (!isNewUser && loginPin.length === 6 && !isVerifying && lockoutSeconds === 0) {
       submitLoginPin(loginPin);
     }
-  }, [loginPin, isNewUser]);
+  }, [loginPin, isNewUser, lockoutSeconds]);
 
-  // Handle digit append in login mode
   const handleAppendDigit = (digit: string) => {
+    if (lockoutSeconds > 0) return;
     if (loginPin.length >= 6) return;
     setErrorMessage('');
     setLoginPin((prev) => prev + digit);
   };
 
-  // Handle digit backspace in login mode
   const handleDeleteDigit = () => {
+    if (lockoutSeconds > 0) return;
     setErrorMessage('');
     setLoginPin((prev) => prev.slice(0, -1));
   };
 
-  // Verify PIN submission
   const submitLoginPin = async (pinToVerify: string) => {
     try {
       setIsVerifying(true);
       setErrorMessage('');
-      const valid = await verifyPin(pinToVerify);
-      if (valid) {
+      const result = await verifyPinDetailed(pinToVerify);
+      if (result.valid) {
         const record = getAuthRecord();
         onAuthenticated(record?.userName || 'User');
+      } else if (result.lockedOut) {
+        const secs = result.retryAfterSeconds || 30;
+        setLockoutSeconds(secs);
+        setFailedAttempts(result.failedAttempts || failedAttempts + 1);
+        setErrorMessage(`Too many incorrect attempts. Try again in ${secs}s.`);
+        setLoginPin('');
       } else {
         setShakeError(true);
         setTimeout(() => setShakeError(false), 500);
+        setFailedAttempts(result.failedAttempts || failedAttempts + 1);
         setErrorMessage('Incorrect PIN. Please try again.');
-        setFailedAttempts((prev) => prev + 1);
         setLoginPin('');
       }
     } catch (err: any) {
@@ -146,7 +171,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  // Handle registration submission
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -187,7 +211,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  // Handle recovery submission
   const handleRecoverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecoveryError('');
@@ -223,6 +246,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           onAuthenticated(record?.userName || 'User');
         }, 1200);
       } else {
+        const status = getPinLockoutStatus();
+        setLockoutSeconds(status.retryAfterSeconds);
         setRecoveryError(res.error || 'Could not reset PIN.');
       }
     } catch (err: any) {
@@ -268,17 +293,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </p>
         </div>
 
-        {/* ======================================================== */}
-        {/* MODE 1: NEW USER SETUP (CREATE USERNAME & 6-DIGIT PIN)   */}
-        {/* ======================================================== */}
+        {/* MODE 1: NEW USER SETUP */}
         {isNewUser ? (
           <form onSubmit={handleRegisterSubmit} className="space-y-4">
             <div className="text-center pb-2 border-b border-slate-800">
-              <h2 className="text-sm font-bold text-slate-200">New User Setup</h2>
-              <p className="text-xs text-slate-400">Create your user profile and choose a 6-digit security PIN</p>
+              <h2 className="text-sm font-bold text-slate-200">Set Up App Lock</h2>
+              <p className="text-xs text-slate-400">Create your profile name and choose a 6-digit security PIN</p>
             </div>
 
-            {/* User name input */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-blue-400" />
@@ -288,14 +310,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 type="text"
                 required
                 autoFocus
-                placeholder="e.g. John Doe or Business Owner"
+                placeholder="e.g. Owner Name"
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-hidden focus:border-blue-500 transition-colors"
               />
             </div>
 
-            {/* Create 6-Digit PIN */}
             <div className="space-y-1.5">
               <div className="flex justify-between items-center">
                 <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
@@ -319,10 +340,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 required
                 placeholder="Enter 6 numbers"
                 value={regPin}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setRegPin(val);
-                }}
+                onChange={(e) => setRegPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-white placeholder-slate-500 text-sm tracking-widest font-mono text-center focus:outline-hidden focus:border-blue-500 transition-colors"
               />
               <div className="flex justify-center gap-1.5 pt-1">
@@ -339,7 +357,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </div>
 
-            {/* Confirm 6-Digit PIN */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
@@ -353,10 +370,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 required
                 placeholder="Re-enter 6 numbers"
                 value={regConfirmPin}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setRegConfirmPin(val);
-                }}
+                onChange={(e) => setRegConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-white placeholder-slate-500 text-sm tracking-widest font-mono text-center focus:outline-hidden focus:border-blue-500 transition-colors"
               />
               {regConfirmPin && (
@@ -374,11 +388,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
             </div>
 
-            {/* Optional Security Recovery Question */}
             <div className="pt-2 border-t border-slate-800 space-y-2">
               <div className="flex items-center gap-1 text-[11px] text-slate-400">
                 <HelpCircle className="w-3 h-3 text-slate-400" />
-                <span>Recovery Question (Optional):</span>
+                <span>Recovery Question (Strongly Recommended):</span>
               </div>
               <input
                 type="text"
@@ -396,7 +409,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               />
             </div>
 
-            {/* Error banner */}
             {errorMessage && (
               <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -404,22 +416,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             )}
 
-            {/* Submit button */}
             <button
               type="submit"
               disabled={isVerifying || regPin.length !== 6 || regPin !== regConfirmPin}
               className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 pointer-events-auto cursor-pointer"
             >
-              <span>Create PIN & Access Workspace</span>
+              <span>Create PIN &amp; Access Workspace</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         ) : (
-          /* ======================================================== */
-          /* MODE 2: RETURNING USER LOGIN (ENTER 6-DIGIT PIN)         */
-          /* ======================================================== */
+          /* MODE 2: RETURNING USER LOGIN */
           <div className="space-y-6">
-            {/* User Greeting */}
             <div className="text-center space-y-1">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-blue-600/20 text-blue-400 font-bold text-lg mb-1 border border-blue-500/30">
                 {authRecord?.userName ? authRecord.userName.charAt(0).toUpperCase() : 'U'}
@@ -432,7 +440,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </p>
             </div>
 
-            {/* 6-Digit PIN Visual Display */}
             <motion.div 
               animate={shakeError ? { x: [-12, 12, -8, 8, -4, 4, 0] } : {}}
               transition={{ duration: 0.4 }}
@@ -440,7 +447,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             >
               {[0, 1, 2, 3, 4, 5].map((index) => {
                 const isFilled = loginPin.length > index;
-                const isCurrent = loginPin.length === index;
+                const isCurrent = loginPin.length === index && lockoutSeconds === 0;
                 return (
                   <div
                     key={index}
@@ -456,66 +463,68 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               })}
             </motion.div>
 
-            {/* Error notice */}
-            {errorMessage && (
+            {(errorMessage || lockoutSeconds > 0) && (
               <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-800 text-rose-300 text-xs flex items-center justify-center gap-1.5 text-center">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{errorMessage}</span>
+                <span>
+                  {lockoutSeconds > 0
+                    ? `Too many failed attempts. Try again in ${lockoutSeconds}s.`
+                    : errorMessage}
+                </span>
               </div>
             )}
 
-            {/* On-Screen Numeric Keypad */}
             <div className="grid grid-cols-3 gap-2.5 max-w-xs mx-auto">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                 <button
                   key={digit}
                   type="button"
+                  disabled={lockoutSeconds > 0}
                   onClick={() => handleAppendDigit(digit)}
-                  className="h-13 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:bg-blue-600 active:text-white border border-slate-700/60 text-white font-semibold text-xl transition-all shadow-sm flex items-center justify-center pointer-events-auto cursor-pointer"
+                  className="h-13 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:bg-blue-600 active:text-white disabled:opacity-40 border border-slate-700/60 text-white font-semibold text-xl transition-all shadow-sm flex items-center justify-center pointer-events-auto cursor-pointer"
                 >
                   {digit}
                 </button>
               ))}
 
-              {/* Clear button */}
               <button
                 type="button"
+                disabled={lockoutSeconds > 0}
                 onClick={() => {
                   setLoginPin('');
                   setErrorMessage('');
                 }}
-                className="h-13 rounded-2xl bg-slate-800/40 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-xs font-semibold transition-all flex items-center justify-center pointer-events-auto cursor-pointer"
+                className="h-13 rounded-2xl bg-slate-800/40 hover:bg-slate-800 disabled:opacity-40 text-slate-400 hover:text-slate-200 border border-slate-800 text-xs font-semibold transition-all flex items-center justify-center pointer-events-auto cursor-pointer"
               >
                 Clear
               </button>
 
-              {/* Digit 0 */}
               <button
                 type="button"
+                disabled={lockoutSeconds > 0}
                 onClick={() => handleAppendDigit('0')}
-                className="h-13 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:bg-blue-600 active:text-white border border-slate-700/60 text-white font-semibold text-xl transition-all shadow-sm flex items-center justify-center pointer-events-auto cursor-pointer"
+                className="h-13 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 active:bg-blue-600 active:text-white disabled:opacity-40 border border-slate-700/60 text-white font-semibold text-xl transition-all shadow-sm flex items-center justify-center pointer-events-auto cursor-pointer"
               >
                 0
               </button>
 
-              {/* Backspace button */}
               <button
                 type="button"
+                disabled={lockoutSeconds > 0}
                 onClick={handleDeleteDigit}
-                className="h-13 rounded-2xl bg-slate-800/40 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-sm transition-all flex items-center justify-center pointer-events-auto cursor-pointer"
+                className="h-13 rounded-2xl bg-slate-800/40 hover:bg-slate-800 disabled:opacity-40 text-slate-400 hover:text-slate-200 border border-slate-800 text-sm transition-all flex items-center justify-center pointer-events-auto cursor-pointer"
                 title="Backspace"
+                aria-label="Backspace"
               >
                 <Delete className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Keyboard hint */}
             <p className="text-[11px] text-center text-slate-500">
               You can also use your keyboard numpad (0-9, Backspace)
             </p>
 
-            {/* Helper actions: Forgot PIN and Change User */}
-            <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-xs text-slate-400">
+            <div className="pt-2 border-t border-slate-800 flex justify-center items-center text-xs text-slate-400">
               <button
                 type="button"
                 onClick={() => {
@@ -524,18 +533,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   setRecoveryAnswer('');
                   setNewRecoveryPin('');
                   setConfirmRecoveryPin('');
+                  setFactoryResetText('');
                 }}
                 className="hover:text-blue-400 transition-colors pointer-events-auto cursor-pointer"
               >
                 Forgot PIN?
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsNewUser(true)}
-                className="hover:text-slate-200 transition-colors pointer-events-auto cursor-pointer text-slate-500"
-              >
-                New User / Reset
               </button>
             </div>
           </div>
@@ -545,6 +547,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <div className="mt-6 pt-4 border-t border-slate-800/90 flex items-center justify-center gap-3 text-[11px] text-slate-400">
           <a
             href="/privacy-policy"
+            onClick={(e) => {
+              if (onOpenPrivacy) {
+                e.preventDefault();
+                onOpenPrivacy();
+              }
+            }}
             className="hover:text-blue-400 underline underline-offset-2 transition-colors pointer-events-auto cursor-pointer"
           >
             Privacy Policy
@@ -566,9 +574,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </motion.div>
 
-      {/* ======================================================== */}
-      {/* RECOVERY MODAL (WHEN FORGOT PIN IS CLICKED)               */}
-      {/* ======================================================== */}
+      {/* RECOVERY MODAL */}
       <AnimatePresence>
         {showRecovery && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs select-none">
@@ -588,7 +594,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
-              {authRecord?.securityQuestion ? (
+              {authRecord?.securityQuestion && authRecord?.securityAnswerHash ? (
                 <form onSubmit={handleRecoverySubmit} className="space-y-3.5">
                   <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/80 text-xs text-slate-300">
                     <span className="text-slate-400 block mb-0.5">Security Question:</span>
@@ -658,7 +664,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={isVerifying || newRecoveryPin.length !== 6 || newRecoveryPin !== confirmRecoveryPin}
+                      disabled={isVerifying || lockoutSeconds > 0 || newRecoveryPin.length !== 6 || newRecoveryPin !== confirmRecoveryPin}
                       className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold transition-colors pointer-events-auto cursor-pointer"
                     >
                       Set New PIN
@@ -668,30 +674,52 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               ) : (
                 <div className="space-y-3 text-xs text-slate-300">
                   <p>
-                    No security recovery question was configured for this profile.
+                    No security recovery question was configured for this workspace. To protect your existing financial records from unauthorized access, the PIN cannot be bypassed without clearing local workspace data.
                   </p>
-                  <p className="text-slate-400 text-[11px]">
-                    To access your workspace if you have forgotten your PIN, you can re-register your profile with a new PIN below.
-                  </p>
-                  <div className="flex gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowRecovery(false)}
-                      className="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-semibold transition-colors pointer-events-auto cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowRecovery(false);
-                        setIsNewUser(true);
-                      }}
-                      className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors pointer-events-auto cursor-pointer"
-                    >
-                      Create New PIN
-                    </button>
-                  </div>
+                  {onFactoryResetWorkspace ? (
+                    <div className="space-y-2.5 pt-1 border-t border-slate-800">
+                      <p className="text-[11px] text-amber-300">
+                        Only if you have a backup and want to erase local records &amp; start fresh, type <strong>ERASE</strong> below. Your verified server subscription record is preserved.
+                      </p>
+                      <input
+                        type="text"
+                        placeholder="Type ERASE to confirm"
+                        value={factoryResetText}
+                        onChange={(e) => setFactoryResetText(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs focus:outline-hidden focus:border-rose-500"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowRecovery(false)}
+                          className="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-semibold transition-colors pointer-events-auto cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={factoryResetText.trim().toUpperCase() !== 'ERASE'}
+                          onClick={() => {
+                            setShowRecovery(false);
+                            onFactoryResetWorkspace();
+                          }}
+                          className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold transition-colors pointer-events-auto cursor-pointer"
+                        >
+                          Erase &amp; Reset
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRecovery(false)}
+                        className="w-full py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-semibold transition-colors pointer-events-auto cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </motion.div>

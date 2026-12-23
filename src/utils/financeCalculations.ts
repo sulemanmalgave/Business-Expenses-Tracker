@@ -1,17 +1,48 @@
 import { Transaction, Category, UserProfile, FinancialSummary } from '../types';
 
 /**
- * Decimal-safe money rounding to 2 decimal places to prevent floating-point discrepancies.
- * E.g., 0.1 + 0.2 => 0.3 instead of 0.30000000000000004
+ * Sign-aware, decimal-safe money rounding to 2 decimal places.
+ * Handles negative values, floating-point representation drift (e.g. 1000.005, 0.1+0.2), and avoids -0.
  */
 export const roundMoney = (val: number): number => {
   if (!isFinite(val) || isNaN(val)) return 0;
-  return Math.round((val + Number.EPSILON) * 100) / 100;
+  const sign = val < 0 ? -1 : 1;
+  const abs = Math.abs(val);
+  const rounded = Math.round((abs + Number.EPSILON * Math.max(1, abs)) * 100) / 100;
+  return rounded === 0 ? 0 : sign * rounded;
+};
+
+/**
+ * Shared predicate identifying internal account transfers (never counted as income or expense).
+ */
+export const isInternalTransfer = (t: Pick<Transaction, 'isTransfer' | 'category' | 'transferToAccount'>): boolean => {
+  const cat = (t.category || '').trim().toLowerCase();
+  return (
+    t.isTransfer === true ||
+    cat === 'transfer' ||
+    cat === 'account transfer' ||
+    Boolean(t.transferToAccount && t.transferToAccount.trim())
+  );
+};
+
+/**
+ * Strictly validates a YYYY-MM-DD calendar date without silently rolling over invalid days (e.g. 2026-02-31).
+ */
+export const isValidCalendarDate = (dateStr: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return (
+    check.getUTCFullYear() === y &&
+    check.getUTCMonth() === m - 1 &&
+    check.getUTCDate() === d
+  );
 };
 
 /**
  * Validates a transaction payload.
- * Rejects invalid dates, non-finite numbers, negative amounts, and missing essentials.
+ * Rejects invalid calendar dates, non-finite numbers, negative amounts, and missing essentials.
  */
 export const validateTransaction = (
   tx: Partial<Transaction>
@@ -30,11 +61,8 @@ export const validateTransaction = (
 
   if (!tx.date || !/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) {
     errors.push('Date must be in valid YYYY-MM-DD format.');
-  } else {
-    const parsed = new Date(tx.date);
-    if (isNaN(parsed.getTime())) {
-      errors.push('Date is not a valid calendar day.');
-    }
+  } else if (!isValidCalendarDate(tx.date)) {
+    errors.push('Date is not a valid calendar day.');
   }
 
   if (!tx.category || !tx.category.trim()) {
@@ -46,7 +74,7 @@ export const validateTransaction = (
   }
 
   if (tx.exchangeRate !== undefined) {
-    if (typeof tx.exchangeRate !== 'number' || isNaN(tx.exchangeRate) || tx.exchangeRate <= 0) {
+    if (typeof tx.exchangeRate !== 'number' || isNaN(tx.exchangeRate) || !isFinite(tx.exchangeRate) || tx.exchangeRate <= 0) {
       errors.push('Exchange rate must be a positive number.');
     }
   }
@@ -127,12 +155,7 @@ export const calculateFinancials = (
     methEntry.amount = roundMoney(methEntry.amount + baseAmount);
     methEntry.count += 1;
 
-    // Check if transaction is an internal account transfer
-    const isTransfer = 
-      t.isTransfer === true || 
-      (t.category && (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer'));
-
-    if (isTransfer) {
+    if (isInternalTransfer(t)) {
       // Internal transfers reallocate funds between accounts; NOT business revenue or operating expense
       acctEntry.outflow = roundMoney(acctEntry.outflow + baseAmount);
       const destAccount = (t.transferToAccount && t.transferToAccount.trim()) || 'Transferred Funds';
@@ -256,13 +279,6 @@ export const calculateMonthOverMonth = (
   const prevYear = prevDate.getFullYear();
   const prevMonth = prevDate.getMonth() + 1;
   const prevMonthStr = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
-
-  const isInternalTransfer = (t: Transaction) =>
-    t.isTransfer === true ||
-    Boolean(
-      t.category &&
-        (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer')
-    );
 
   const toBaseAmount = (t: Transaction) => {
     const rate = typeof t.exchangeRate === 'number' && t.exchangeRate > 0 ? t.exchangeRate : 1;

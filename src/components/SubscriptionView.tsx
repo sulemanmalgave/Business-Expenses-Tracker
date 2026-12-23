@@ -20,6 +20,7 @@ import {
 import { UserProfile } from '../types';
 import { 
   isSubscriptionActive, 
+  parseExpiryTimestampMs,
   getPlanPricing, 
   detectLikelyBillingCountry, 
   cancelSubscriptionOnServer,
@@ -50,6 +51,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
   onNavigateTab,
 }) => {
   const isPro = isSubscriptionActive(profile);
+  const normalizedPlan = (profile.subscriptionPlan || 'free').toLowerCase();
   
   // Billing country selection: defaults to saved country or auto-detection
   const [selectedCountry, setSelectedCountry] = useState<'IN' | 'INTL'>(() => 
@@ -73,22 +75,36 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
   // Feedback notifications
   const [bannerMessage, setBannerMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  // Handle live status check directly with PayPal or Razorpay
+  // Handle live status check against billing database & gateway API
   const handleSyncStatus = async () => {
     if (!profile.subscriptionId) return;
     try {
       setIsSyncing(true);
-      const res = await checkSubscriptionStatusOnServer(profile.subscriptionId, profile.subscriptionProvider);
+      const res = await checkSubscriptionStatusOnServer(
+        profile.subscriptionId,
+        profile.subscriptionProvider,
+        profile.subscriptionSignature
+      );
+      if (res.uncertain) {
+        setBannerMessage({
+          type: 'info',
+          text: res.error || 'Payment provider is temporarily unreachable. Your existing verified status has been preserved.',
+        });
+        return;
+      }
       if (res.success && res.subscription) {
         onUpdateProfile({
           ...profile,
-          subscriptionStatus: res.subscription.status,
-          subscriptionExpiry: res.subscription.expiryDate,
-          cancelAtPeriodEnd: res.subscription.cancelAtPeriodEnd || false,
+          subscriptionPlan: res.subscription.planCode || profile.subscriptionPlan,
+          subscriptionStatus: res.subscription.status as UserProfile['subscriptionStatus'],
+          subscriptionExpiry: res.subscription.expiryDate || profile.subscriptionExpiry,
+          cancelAtPeriodEnd: Boolean(res.subscription.cancelAtPeriodEnd),
+          subscriptionSignature: res.subscription.signature || profile.subscriptionSignature,
+          subscriptionLastVerified: new Date().toISOString(),
         });
         setBannerMessage({
           type: 'success',
-          text: `Status synchronized directly with gateway: ${res.providerStatus || res.subscription.status}. Expiry: ${res.subscription.expiryDate}.`,
+          text: `Status synchronized: ${res.providerStatus || res.subscription.status}. Expiry: ${res.subscription.expiryDate || 'N/A'}.`,
         });
       } else {
         throw new Error(res.error || 'Failed to sync status.');
@@ -103,40 +119,82 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     }
   };
 
-  // Calculate days until expiration
-  const daysUntilExpiry = profile.subscriptionExpiry 
-    ? Math.ceil((new Date(profile.subscriptionExpiry).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
+  // Calculate days until expiration (end-of-day UTC for YYYY-MM-DD)
+  const daysUntilExpiry = profile.subscriptionExpiry
+    ? (() => {
+        const expMs = parseExpiryTimestampMs(profile.subscriptionExpiry);
+        return isNaN(expMs) ? null : Math.ceil((expMs - Date.now()) / (1000 * 60 * 60 * 24));
+      })()
     : null;
 
   const currentPlanTitle = !isPro
     ? 'Free Starter Plan'
-    : profile.subscriptionPlan === 'pro_yearly'
+    : normalizedPlan === 'pro_yearly'
     ? 'Pro Yearly Plan'
     : 'Pro Monthly Plan';
+
+  const statusBadgeLabel = (() => {
+    const raw = (profile.subscriptionStatus || '').toLowerCase();
+    if (isPro) return profile.cancelAtPeriodEnd ? 'Active (Cancels at period end)' : 'Active Pro Subscription';
+    if (raw === 'pending') return 'Payment Pending';
+    if (raw === 'payment_failed' || raw === 'failed') return 'Payment Failed';
+    if (raw === 'past_due') return 'Past Due';
+    if (raw === 'suspended') return 'Suspended';
+    if (raw === 'refunded') return 'Refunded';
+    if (raw === 'cancelled') return 'Cancelled';
+    if (raw === 'expired' && profile.subscriptionId) return 'Expired';
+    return 'Free Tier';
+  })();
 
   const monthlyPricing = getPlanPricing('pro_monthly', selectedCountry)!;
   const yearlyPricing = getPlanPricing('pro_yearly', selectedCountry)!;
 
-  // Handle cancellation at period end
+  // Handle cancellation at period end (only update local state after server + gateway confirm)
   const handleConfirmCancellation = async () => {
+    if (!profile.subscriptionId) {
+      setBannerMessage({
+        type: 'error',
+        text: 'No server-verified Subscription ID found to cancel.',
+      });
+      setShowCancelModal(false);
+      return;
+    }
     try {
       setIsCancelling(true);
-      if (profile.subscriptionId) {
-        await cancelSubscriptionOnServer(profile.subscriptionId, profile.subscriptionProvider);
+      const res = await cancelSubscriptionOnServer(
+        profile.subscriptionId,
+        profile.subscriptionProvider,
+        profile.subscriptionSignature
+      );
+      if (!res.success) {
+        throw new Error(res.error || 'Gateway did not confirm cancellation.');
       }
+      const nextExpiry = res.subscription?.expiryDate || res.expiryDate || profile.subscriptionExpiry;
+      const expMs = nextExpiry ? parseExpiryTimestampMs(nextExpiry) : NaN;
+      const nextStatus: UserProfile['subscriptionStatus'] =
+        res.subscription?.status ||
+        (!isNaN(expMs) && expMs > Date.now() ? 'cancelled' : 'expired');
       onUpdateProfile({
         ...profile,
         cancelAtPeriodEnd: true,
+        subscriptionStatus: nextStatus,
+        subscriptionExpiry: nextExpiry,
+        subscriptionSignature: res.subscription?.signature || profile.subscriptionSignature,
+        subscriptionLastVerified: new Date().toISOString(),
       });
       setShowCancelModal(false);
       setBannerMessage({
         type: 'info',
-        text: `Your renewal has been cancelled. Your Pro capabilities remain active until ${profile.subscriptionExpiry || 'end of period'}.`,
+        text: `Your renewal has been cancelled with the payment provider. ${
+          nextStatus === 'cancelled'
+            ? `Pro capabilities remain active until ${nextExpiry || 'end of paid period'}.`
+            : 'Your paid period has ended and your workspace has reverted to the Free Plan with all records preserved.'
+        }`,
       });
     } catch (err: any) {
       setBannerMessage({
         type: 'error',
-        text: err.message || 'Failed to cancel subscription renewal.',
+        text: err.message || 'Failed to cancel subscription renewal. Please retry or cancel directly with your payment provider.',
       });
     } finally {
       setIsCancelling(false);
@@ -151,19 +209,19 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
     try {
       setIsRecovering(true);
       setRecoveryStatus(null);
-      const res = await recoverSubscriptionOnServer(recoveryIdentifier.trim());
+      const res = await recoverSubscriptionOnServer(recoveryIdentifier.trim(), profile.workspaceUserId);
       if (res.success && res.subscription) {
         onUpdateProfile({
           ...profile,
           subscriptionPlan: res.subscription.planCode,
-          subscriptionStatus: 'active',
+          subscriptionStatus: res.subscription.status,
           subscriptionExpiry: res.subscription.expiryDate,
           subscriptionId: res.subscription.subscriptionId,
           subscriptionProvider: res.subscription.provider,
           subscriptionInterval: res.subscription.interval,
           subscriptionCurrency: res.subscription.currency,
           subscriptionAmount: res.subscription.amount,
-          cancelAtPeriodEnd: false,
+          cancelAtPeriodEnd: res.subscription.status === 'cancelled',
           subscriptionSignature: res.subscription.signature,
           subscriptionLastVerified: new Date().toISOString(),
         });
@@ -287,7 +345,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                 }`}
               >
-                {isPro ? (profile.cancelAtPeriodEnd ? 'Active (Cancels at period end)' : 'Active Pro Subscription') : 'Free Tier'}
+                {statusBadgeLabel}
               </span>
             </div>
             <h2 className="text-2xl font-black text-slate-900 dark:text-white mt-1">
@@ -305,8 +363,8 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {isPro && profile.subscriptionId && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {profile.subscriptionId && (
               <button
                 type="button"
                 onClick={handleSyncStatus}
@@ -315,7 +373,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
                 title="Query gateway directly for real-time status"
               >
                 <RotateCcw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>Sync with {profile.subscriptionProvider === 'paypal' ? 'PayPal' : 'Gateway'}</span>
+                <span>Sync with {profile.subscriptionProvider === 'paypal' ? 'PayPal' : profile.subscriptionProvider === 'razorpay' ? 'Razorpay' : 'Server'}</span>
               </button>
             )}
             {isPro && !profile.cancelAtPeriodEnd && (
@@ -452,6 +510,10 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             type="button"
             onClick={async () => {
               const res = await setDevTestPlan('FREE', selectedCountry);
+              if (!res.success) {
+                setBannerMessage({ type: 'error', text: res.message || 'Could not switch to Free test mode.' });
+                return;
+              }
               onUpdateProfile({ ...profile, ...res.profileUpdates });
               setBannerMessage({ type: 'info', text: 'Switched to Free Plan (Test Mode). Pro analytics and advanced statements are locked.' });
             }}
@@ -467,11 +529,15 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             type="button"
             onClick={async () => {
               const res = await setDevTestPlan('PRO_MONTHLY', selectedCountry);
+              if (!res.success) {
+                setBannerMessage({ type: 'error', text: res.message || 'Could not activate Pro Monthly test mode.' });
+                return;
+              }
               onUpdateProfile({ ...profile, ...res.profileUpdates });
               setBannerMessage({ type: 'success', text: 'Switched to Pro Monthly (Dev Test Mode). All Pro features unlocked.' });
             }}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all pointer-events-auto ${
-              isPro && profile.subscriptionPlan === 'pro_monthly'
+              isPro && normalizedPlan === 'pro_monthly'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-800 text-blue-400 hover:bg-slate-700 border border-slate-700/60'
             }`}
@@ -482,11 +548,15 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             type="button"
             onClick={async () => {
               const res = await setDevTestPlan('PRO_YEARLY', selectedCountry);
+              if (!res.success) {
+                setBannerMessage({ type: 'error', text: res.message || 'Could not activate Pro Yearly test mode.' });
+                return;
+              }
               onUpdateProfile({ ...profile, ...res.profileUpdates });
               setBannerMessage({ type: 'success', text: 'Switched to Pro Yearly (Dev Test Mode). All Pro features unlocked.' });
             }}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all pointer-events-auto ${
-              isPro && profile.subscriptionPlan === 'pro_yearly'
+              isPro && normalizedPlan === 'pro_yearly'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-800 text-blue-400 hover:bg-slate-700 border border-slate-700/60'
             }`}
@@ -646,7 +716,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             </div>
 
             <div className="pt-6 border-t border-slate-100 dark:border-slate-800 mt-6">
-              {profile.subscriptionPlan === 'pro_monthly' && isPro ? (
+              {normalizedPlan === 'pro_monthly' && isPro ? (
                 <div className="w-full py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold text-xs text-center">
                   Current Active Plan
                 </div>
@@ -718,7 +788,7 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
             </div>
 
             <div className="pt-6 border-t border-slate-100 dark:border-slate-800 mt-6">
-              {profile.subscriptionPlan === 'pro_yearly' && isPro ? (
+              {normalizedPlan === 'pro_yearly' && isPro ? (
                 <div className="w-full py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold text-xs text-center">
                   Current Active Plan
                 </div>
@@ -815,9 +885,14 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
                 <td className="py-3 px-4 text-emerald-600 dark:text-emerald-400 font-bold">Automated Scheduling</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-semibold">Advanced Analytics & Deep Filters</td>
+                <td className="py-3 px-4 font-semibold">App Lock (6-Digit PIN Protection)</td>
+                <td className="py-3 px-4 text-slate-400">Not Included</td>
+                <td className="py-3 px-4 text-emerald-600 dark:text-emerald-400 font-bold">Included (Pro Feature)</td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold">Advanced Analytics &amp; Deep Filters</td>
                 <td className="py-3 px-4 text-slate-400">Basic Category Totals</td>
-                <td className="py-3 px-4 text-emerald-600 dark:text-emerald-400 font-bold">Trend Lines & Multi-Filter</td>
+                <td className="py-3 px-4 text-emerald-600 dark:text-emerald-400 font-bold">Trend Lines &amp; Multi-Filter</td>
               </tr>
             </tbody>
           </table>
@@ -861,24 +936,28 @@ export const SubscriptionView: React.FC<SubscriptionViewProps> = ({
           profile={profile}
           onSubscriptionSuccess={(result) => {
             if (result.success && result.subscription) {
+              const verifiedStatus = result.subscription.status || 'active';
               onUpdateProfile({
                 ...profile,
                 billingCountry: selectedCountry,
                 subscriptionPlan: result.subscription.planCode,
-                subscriptionStatus: 'active',
+                subscriptionStatus: verifiedStatus,
                 subscriptionExpiry: result.subscription.expiryDate,
                 subscriptionId: result.subscription.subscriptionId,
                 subscriptionProvider: result.subscription.provider,
                 subscriptionInterval: result.subscription.interval,
                 subscriptionCurrency: result.subscription.currency,
                 subscriptionAmount: result.subscription.amount,
-                cancelAtPeriodEnd: false,
+                cancelAtPeriodEnd: verifiedStatus === 'cancelled',
                 subscriptionSignature: result.subscription.signature,
                 subscriptionLastVerified: new Date().toISOString(),
               });
               setBannerMessage({
-                type: 'success',
-                text: `Welcome to Pro! Your ${result.subscription.planCode === 'pro_monthly' ? 'monthly' : 'yearly'} subscription is now active.`,
+                type: verifiedStatus === 'active' || verifiedStatus === 'cancelled' ? 'success' : 'info',
+                text:
+                  verifiedStatus === 'active'
+                    ? `Welcome to Pro! Your ${result.subscription.planCode === 'pro_monthly' ? 'monthly' : 'yearly'} subscription is now active.`
+                    : `Subscription status updated (${verifiedStatus}).`,
               });
             }
             setCheckoutPlan(null);

@@ -92,10 +92,10 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
 
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                Effective: November 19, 2026
+                Effective: December 23, 2026
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60">
-                Version 2.0
+                Version 2.1
               </span>
             </div>
           </div>
@@ -125,7 +125,7 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
                 <span>Regional Payment Gateways</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Optional Pro subscriptions are processed through <strong>Razorpay</strong> (India) and <strong>PayPal</strong> (outside India).
+                Optional Pro subscriptions are processed through <strong>Razorpay</strong> (India) and <strong>PayPal</strong> (outside India), backed by our persistent billing database.
               </p>
             </div>
 
@@ -191,7 +191,8 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               We distinguish clearly between information stored only on your local device and limited billing
-              information sent to external servers when you use Pro subscription features.
+              information sent to and stored by our billing server and payment providers when you use optional Pro
+              subscription features.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -203,14 +204,14 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
                   Entered by you and stored in your browser/app storage (not sent to our servers):
                 </p>
                 <ul className="list-disc pl-5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-                  <li><strong>Business &amp; workspace profile:</strong> business name, owner/manager name, optional contact email, business type, base currency, tax reserve percentage, financial year start, and display format preferences.</li>
+                  <li><strong>Business &amp; workspace profile:</strong> business name, owner/manager name, optional contact email, business type, base currency, tax reserve percentage, financial year start, display format preferences, and a locally generated workspace ID used only to associate optional Pro subscriptions.</li>
                   <li><strong>Income &amp; expense records:</strong> amounts, dates, descriptions, types, currencies, exchange rates, payment methods, accounts, transfer tags, projects, and notes.</li>
                   <li><strong>Client records:</strong> client names, company names, emails, phone numbers, billing addresses, tax/GST identifiers, notes, and archive status.</li>
                   <li><strong>Invoices, estimates &amp; recurring bills:</strong> line items, tax rates, invoice totals, recurring bill schedules, and due dates.</li>
-                  <li><strong>Receipt attachments:</strong> receipt image files (PNG, JPG, WebP, or PDF previews) that you attach to transactions.</li>
+                  <li><strong>Receipt attachments:</strong> receipt files (JPEG, PNG, WebP, or PDF attachments) that you attach to transactions.</li>
                   <li><strong>Categories &amp; statements:</strong> default and custom categories, plus locally generated financial reports and statements.</li>
-                  <li><strong>Local access protection:</strong> your chosen workspace display name, salted SHA-256 hash of your 6-digit PIN, optional recovery question, and salted hash of your recovery answer.</li>
-                  <li><strong>App preferences:</strong> light/dark theme choice, recent in-app search terms, last backup timestamp, and temporary pre-restore safety snapshots.</li>
+                  <li><strong>Local App Lock protection (Pro):</strong> your chosen workspace display name, salted PBKDF2-SHA256 hash (100,000 iterations) of your 6-digit PIN, optional recovery question, and salted hash of your recovery answer. (Legacy SHA-256 credentials are automatically upgraded on sign-in.)</li>
+                  <li><strong>App preferences:</strong> light/dark theme choice, recent in-app search terms, last backup timestamp, PIN lockout counters, and pre-restore safety snapshots.</li>
                 </ul>
               </div>
 
@@ -222,8 +223,8 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
                   Only used if you subscribe to, verify, restore, or cancel a Pro plan:
                 </p>
                 <ul className="list-disc pl-5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-                  <li><strong>Checkout request details:</strong> selected plan (Pro Monthly or Pro Yearly), selected billing region (India or International), and your profile owner name and email (when provided and valid).</li>
-                  <li><strong>Subscription status &amp; identifiers:</strong> payment provider name (Razorpay or PayPal), subscription ID, payment ID, verification signature, plan interval, billing currency/amount, subscription status, cancellation preference, and renewal/expiry date.</li>
+                  <li><strong>Checkout request details:</strong> local workspace ID, selected plan (Pro Monthly or Pro Yearly), selected billing region (India or International), and your profile owner name and email (when provided and valid).</li>
+                  <li><strong>Subscription status &amp; identifiers:</strong> payment provider name (Razorpay or PayPal), subscription ID, payment ID, checkout session token, verification signature, plan interval, billing currency/amount, subscription status, cancellation preference, renewal/expiry date, and webhook/audit event logs.</li>
                   <li><strong>Payment credentials:</strong> entered directly with Razorpay or PayPal during checkout. The Application does <strong>not</strong> collect or store complete card numbers, CVV codes, UPI PINs, bank passwords, or PayPal account passwords.</li>
                 </ul>
               </div>
@@ -241,8 +242,8 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
               technologies:
             </p>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-              <li><strong>IndexedDB (<code>BusinessExpenseTrackerDB</code>):</strong> primary local database storing your transactions, categories, recurring bills, business profile, client directory, and attached receipt images.</li>
-              <li><strong>localStorage:</strong> stores secondary backup mirrors of workspace data, theme preferences, multi-business workspace lists, recent search queries, last backup timestamp, pre-restore snapshots, and hashed local PIN credentials.</li>
+              <li><strong>IndexedDB (<code>BusinessExpenseTrackerDB</code> v3):</strong> primary local database storing your transactions, categories, recurring bills, business profile, client directory, invoices, attached receipt files, pre-restore safety snapshots, and metadata.</li>
+              <li><strong>localStorage:</strong> stores secondary mirrors of workspace data (excluding large receipts), theme preferences, multi-business workspace lists, workspace identifier, recent search queries, last backup timestamp, failed PIN lockout state, and hashed local App Lock credentials.</li>
               <li><strong>sessionStorage:</strong> stores a temporary session flag indicating whether the PIN lock is unlocked in the current browser tab or app window.</li>
             </ul>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -295,8 +296,8 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
                   profile name and email.
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Razorpay independently collects and processes your payment method details (such as UPI, card, or
-                  netbanking information) as required to authorize, complete, secure, and manage your subscription under
+                  Razorpay also sends signed webhook notifications to our billing backend for renewals, cancellations,
+                  payment failures, suspensions, and refunds. Razorpay independently processes payment methods under
                   Razorpay’s own privacy policy.
                 </p>
                 <a
@@ -325,9 +326,9 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
                   approval directly on PayPal’s website.
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  PayPal independently collects and processes your PayPal account, card, billing, and transaction
-                  information as required to authorize, complete, secure, and manage recurring payments under PayPal’s
-                  own privacy policy.
+                  PayPal also sends verified webhook notifications to our billing backend for activations, renewals,
+                  cancellations, suspensions, failed payments, and refunds. PayPal independently processes your PayPal
+                  account and billing information under PayPal’s own privacy policy.
                 </p>
                 <a
                   href="https://www.paypal.com/in/legalhub/paypal/privacy-full"
@@ -344,11 +345,12 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
             <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               <p>
                 <strong>What our Application receives and retains from payment processing:</strong> When verifying,
-                checking, restoring, or cancelling a subscription, our backend receives limited billing metadata from
-                Razorpay or PayPal—specifically your subscription identifier, payment identifier (for Razorpay),
-                cryptographic verification signature, subscription status, billing interval, currency/amount, and next
-                renewal or expiry date. This limited metadata is stored in your local profile and temporarily cached in
-                server memory to confirm your Pro entitlement.
+                checking, restoring, cancelling, or receiving webhooks for a subscription, our backend receives limited
+                billing metadata from Razorpay or PayPal—specifically your workspace ID, subscription identifier,
+                payment identifier, cryptographic verification signature, subscription status, billing interval,
+                currency/amount, next renewal or expiry date, and deduplicated webhook event IDs. This metadata is
+                stored both in your local profile and in our persistent server-side SQLite billing database (including
+                an audit trail of status transitions) to prevent replay abuse and confirm verified entitlements.
               </p>
               <p>
                 The Application does <strong>not</strong> receive, access, or store your full credit/debit card number,
@@ -369,9 +371,9 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
             </p>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
               <li>To display and calculate your income, expenses, cash flow, category summaries, client profitability, tax reserve estimates, invoices, and statements locally on your device.</li>
-              <li>To protect local workspace access using your 6-digit PIN and optional recovery question.</li>
+              <li>To protect local workspace access for Pro users using your 6-digit PIN and optional recovery question.</li>
               <li>To export your data to CSV/Excel spreadsheets or JSON backup files and restore backups when requested by you.</li>
-              <li>To create checkout sessions, verify payment authenticity, check active renewal standing, restore licenses by Subscription ID, and process cancellation requests for Pro subscriptions.</li>
+              <li>To create checkout sessions, verify payment authenticity, process provider webhooks idempotently, prevent duplicate payment claims, maintain a subscription audit trail, check active renewal standing, restore licenses by Subscription ID, and process cancellation requests for Pro subscriptions.</li>
             </ul>
           </section>
 
@@ -387,9 +389,9 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
             </p>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
               <li><strong>Local device processing:</strong> All accounting entries, clients, invoices, receipt images, and reports stay on your device unless you manually export and share a file yourself.</li>
-              <li><strong>Application billing backend:</strong> Used only when you initiate Pro checkout, verify a payment, sync subscription status, recover a license by Subscription ID, or cancel renewal. Your bookkeeping ledger is never sent to this backend.</li>
-              <li><strong>Razorpay (India):</strong> Receives subscription creation, verification, status, and cancellation requests for Indian Pro subscriptions.</li>
-              <li><strong>PayPal (Outside India):</strong> Receives subscription creation, verification, status, and cancellation requests for International Pro subscriptions.</li>
+              <li><strong>Application billing backend:</strong> Used only when you initiate Pro checkout, verify a payment, sync subscription status, recover a license by Subscription ID, cancel renewal, or receive provider webhooks. Your bookkeeping ledger is never sent to this backend.</li>
+              <li><strong>Razorpay (India):</strong> Receives subscription creation, verification, status, and cancellation requests and sends webhooks for Indian Pro subscriptions.</li>
+              <li><strong>PayPal (Outside India):</strong> Receives subscription creation, verification, status, and cancellation requests and sends webhooks for International Pro subscriptions.</li>
               <li><strong>Hosting infrastructure:</strong> Standard web requests to load the Application or call billing endpoints pass through the web hosting provider serving the Application, which may maintain standard technical server logs (such as IP address and request timestamps).</li>
               <li><strong>Analytics, advertising, and crash reporting:</strong> The Application does <strong>not</strong> include any third-party analytics services, advertising networks, tracking pixels, or automated crash-reporting SDKs.</li>
             </ul>
@@ -405,9 +407,9 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
               We apply practical technical safeguards aligned with the Application’s architecture:
             </p>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-              <li><strong>Local PIN hashing:</strong> Your 6-digit access PIN and optional security recovery answer are hashed locally using salted SHA-256 via the browser’s Web Crypto API rather than stored in plain text.</li>
-              <li><strong>Server-side secret isolation:</strong> Razorpay and PayPal API secrets are stored exclusively on the backend server in environment variables and are never included in frontend code or browser storage.</li>
-              <li><strong>Payment verification &amp; replay protection:</strong> Razorpay payments are verified server-side using timing-safe HMAC-SHA256 signature verification and Razorpay API checks. PayPal subscriptions are verified directly against PayPal’s Subscriptions API. Processed payment IDs are tracked to prevent replay abuse.</li>
+              <li><strong>Local PIN hashing &amp; lockout:</strong> For Pro App Lock users, your 6-digit access PIN and optional security recovery answer are hashed locally using salted PBKDF2-SHA256 (100,000 iterations) with persistent exponential backoff after repeated failed attempts. Expired or Free users are never locked out of their financial records.</li>
+              <li><strong>Server-side secret isolation:</strong> Razorpay and PayPal API secrets, webhook secrets, and integrity signing keys are stored exclusively on the backend server in environment variables and are never included in frontend code or browser storage.</li>
+              <li><strong>Payment verification, webhooks &amp; replay protection:</strong> Razorpay payments and webhooks are verified server-side using timing-safe HMAC-SHA256 signature verification and Razorpay API checks. PayPal subscriptions and webhooks are verified directly against PayPal’s REST APIs. Processed payment IDs and webhook event IDs are persisted in SQLite with atomic constraints to prevent replay abuse.</li>
               <li><strong>Backup restore protection:</strong> Restoring a JSON backup file restores your financial records and workspace preferences without trusting or overwriting verified subscription entitlements.</li>
               <li><strong>Honest disclosure on local data encryption:</strong> Financial records stored in IndexedDB and <code>localStorage</code> are isolated to the app’s browser origin, but they are <strong>not encrypted at rest by the Application</strong>. Anyone with unlocked access to your operating system profile or browser storage could inspect local records. Please protect your device with a strong OS password or Windows Hello, lock your screen when unattended, and keep exported backup files in secure storage.</li>
             </ul>
@@ -421,7 +423,7 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
             </h2>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
               <li><strong>Local financial data:</strong> Retained on your device until you edit it, delete it, reset the application, clear site/browser data, or uninstall the app.</li>
-              <li><strong>Backend subscription cache:</strong> Subscription status metadata is cached temporarily in server memory to assist with status checks and resets when the server restarts; live status is checked directly against Razorpay or PayPal as needed.</li>
+              <li><strong>Persistent billing database:</strong> Checkout sessions, subscription status records, processed payment IDs, deduplicated webhook event IDs, and audit logs are retained in our server-side SQLite billing database to verify active entitlements, prevent replay abuse, reconcile renewals/refunds, and support auditing.</li>
               <li><strong>Payment provider records:</strong> Transaction, billing, invoice, and compliance records created during checkout are retained independently by Razorpay or PayPal in accordance with their respective privacy policies and applicable financial, tax, and anti-fraud laws.</li>
             </ul>
           </section>
@@ -436,11 +438,11 @@ export const PrivacyPolicyView: React.FC<PrivacyPolicyViewProps> = ({
               You have direct control over the data stored in the Application:
             </p>
             <ul className="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-              <li><strong>Export your data:</strong> Export transactions, reports, and statements as Excel-compatible CSV files or printable PDFs at any time—including on the Free Plan.</li>
-              <li><strong>Backup and restore:</strong> Download a complete JSON backup of your transactions, categories, clients, recurring bills, and profile from <strong>Backup &amp; Restore</strong>, and restore or merge backups on any device.</li>
+              <li><strong>Export your data:</strong> Export transactions, reports, and statements as Excel-compatible CSV files or printable PDFs at any time—including on the Free Plan or after subscription expiry.</li>
+              <li><strong>Backup and restore:</strong> Download a complete JSON backup (including transactions, categories, clients, recurring bills, invoices, receipt files, and profile) from <strong>Backup &amp; Restore</strong>, and restore or merge backups on any device.</li>
               <li><strong>Delete individual records:</strong> Delete individual transactions, custom categories, recurring bills, or archive clients directly inside the Application.</li>
-              <li><strong>Delete Local App Data (Reset Application):</strong> Available in <strong>Backup &amp; Restore</strong>, the <strong>Reset Application</strong> option clears locally stored transactions, custom categories, recurring bills, clients, attached receipt images in IndexedDB, recent searches, pre-restore snapshots, and secondary workspace records, returning the local app to a clean state.</li>
-              <li><strong>What local deletion cannot delete:</strong> Resetting the Application or clearing browser data deletes data only on your device. It <strong>cannot</strong> delete payment, subscription, billing, or tax records held independently by <strong>Razorpay</strong> or <strong>PayPal</strong>, nor does deleting local app data automatically cancel an active recurring subscription. To cancel a subscription, use <strong>Cancel Renewal</strong> under <strong>My Subscription</strong> or cancel directly inside your Razorpay or PayPal account.</li>
+              <li><strong>Delete Local App Data (Reset Application):</strong> Available in <strong>Backup &amp; Restore</strong>, the <strong>Reset Application</strong> option clears locally stored transactions, custom categories, recurring bills, clients, invoices, attached receipt images in IndexedDB, recent searches, pre-restore snapshots, and secondary workspace records, returning the local app to a clean state.</li>
+              <li><strong>What local deletion cannot delete:</strong> Resetting the Application or clearing browser data deletes data only on your device. It <strong>cannot</strong> delete billing/audit records required for entitlement verification or payment, subscription, billing, or tax records held independently by <strong>Razorpay</strong> or <strong>PayPal</strong>, nor does deleting local app data automatically cancel an active recurring subscription. To cancel a subscription, use <strong>Cancel Renewal</strong> under <strong>My Subscription</strong> or cancel directly inside your Razorpay or PayPal account.</li>
             </ul>
           </section>
 

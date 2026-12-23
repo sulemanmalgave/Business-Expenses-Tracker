@@ -48,18 +48,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [isVerifying, setIsVerifying] = useState(false);
   const [pollCount, setPollCount] = useState(0);
   const pollIntervalRef = useRef<any>(null);
+  const pollInFlightRef = useRef<boolean>(false);
+  const rzpHandledRef = useRef<boolean>(false);
 
   const pricing = getPlanPricing(planCode, billingCountry);
   const isIndia = billingCountry === 'IN' || billingCountry.toUpperCase() === 'INDIA';
 
-  // Cleanup polling on unmount
+  // Cleanup polling on unmount or close
   useEffect(() => {
+    if (!isOpen && pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
     return () => {
       if (pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
       }
     };
-  }, []);
+  }, [isOpen]);
 
   if (!isOpen || !pricing) return null;
 
@@ -68,11 +75,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setStep('processing');
       setErrorMessage('');
       setErrorCode('');
+      rzpHandledRef.current = false;
 
       // 1. Create server-validated session
       const sessionData = await createCheckoutSession({
         planCode,
         billingCountry,
+        userId: profile.workspaceUserId,
         customerEmail: profile.email,
         customerName: profile.ownerName,
       });
@@ -85,14 +94,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           throw new Error('Razorpay Key ID is not configured on the server.');
         }
 
-        // Load Razorpay Checkout dynamically
+        // Load Razorpay Checkout dynamically with error and timeout handling
         if (typeof window !== 'undefined' && !(window as any).Razorpay) {
-          const script = document.createElement('script');
-          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-          script.async = true;
-          document.body.appendChild(script);
-          await new Promise((resolve) => {
-            script.onload = resolve;
+          await new Promise<void>((resolve, reject) => {
+            const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+            const script = (existing as HTMLScriptElement) || document.createElement('script');
+            const timer = window.setTimeout(() => {
+              reject(new Error('Razorpay checkout script timed out. Please check your internet connection and retry.'));
+            }, 15000);
+            script.onload = () => {
+              window.clearTimeout(timer);
+              resolve();
+            };
+            script.onerror = () => {
+              window.clearTimeout(timer);
+              script.remove();
+              reject(new Error('Could not load Razorpay checkout script. Check your network or firewall settings.'));
+            };
+            if (!existing) {
+              script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+              script.async = true;
+              document.body.appendChild(script);
+            }
           });
         }
 
@@ -102,6 +125,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           name: 'Business Expense Tracker Pro',
           description: `${planCode === 'pro_monthly' ? 'Pro Monthly (₹199/mo)' : 'Pro Yearly (₹1,999/yr)'} Subscription`,
           handler: async (response: any) => {
+            rzpHandledRef.current = true;
             try {
               setIsVerifying(true);
               const verifyRes = await verifyPaymentOnServer({
@@ -109,6 +133,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 planCode,
                 billingCountry,
                 provider: 'razorpay',
+                userId: profile.workspaceUserId,
+                token: sessionData.token,
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_subscription_id: response.razorpay_subscription_id,
                 razorpay_signature: response.razorpay_signature,
@@ -124,18 +150,24 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           },
           modal: {
             ondismiss: () => {
+              if (rzpHandledRef.current) return;
               setErrorMessage('Payment cancelled by user.');
               setStep('error');
             },
           },
           prefill: {
-            name: profile.ownerName,
-            email: profile.email,
+            name: profile.ownerName || undefined,
+            email: profile.email || undefined,
           },
           theme: { color: '#2563eb' },
         };
 
         const rzp = new (window as any).Razorpay(options);
+        rzp.on?.('payment.failed', (resp: any) => {
+          if (rzpHandledRef.current) return;
+          setErrorMessage(resp?.error?.description || 'Razorpay payment failed. No Pro plan was activated.');
+          setStep('error');
+        });
         rzp.open();
         return;
       }
@@ -143,30 +175,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       // 3. Handle PayPal (International)
       if (sessionData.provider === 'paypal') {
         setStep('paypal_approval');
-        // Auto-open PayPal approval window if popup allowed, or let user click button
         if (sessionData.checkoutUrl) {
           const popup = window.open(
-            sessionData.checkoutUrl, 
-            'PayPalCheckout', 
+            sessionData.checkoutUrl,
+            'PayPalCheckout',
             'width=520,height=720,menubar=no,toolbar=no,location=no,status=no'
           );
 
-          // Start polling server every 4 seconds to see if PayPal subscription transitioned to ACTIVE
           if (sessionData.subscriptionId) {
             if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-            let checksRemaining = 25; // 100 seconds max poll
+            let checksRemaining = 25;
             pollIntervalRef.current = setInterval(async () => {
+              if (pollInFlightRef.current) return;
               checksRemaining--;
+              setPollCount((c) => c + 1);
               if (checksRemaining <= 0) {
                 clearInterval(pollIntervalRef.current);
                 return;
               }
               try {
+                pollInFlightRef.current = true;
                 const verifyRes = await verifyPaymentOnServer({
                   sessionId: sessionData.sessionId,
                   planCode,
                   billingCountry,
                   provider: 'paypal',
+                  userId: profile.workspaceUserId,
+                  token: sessionData.token,
                   paypal_subscription_id: sessionData.subscriptionId,
                 });
                 if (verifyRes.success && verifyRes.subscription) {
@@ -175,12 +210,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   onSubscriptionSuccess(verifyRes);
                   setStep('success');
                 }
-              } catch (e: any) {
-                // Subscription may still be APPROVAL_PENDING while buyer enters card or logs into PayPal
-                // Only stop if error is fatal
-                if (e.message && !e.message.includes('pending approval') && !e.message.includes('APPROVAL_PENDING')) {
-                  // Wait for user to interact
-                }
+              } catch {
+                // Subscription may still be APPROVAL_PENDING while buyer finishes checkout
+              } finally {
+                pollInFlightRef.current = false;
               }
             }, 4000);
           }
@@ -208,6 +241,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         planCode,
         billingCountry,
         provider: 'paypal',
+        userId: profile.workspaceUserId,
         paypal_subscription_id: session.subscriptionId,
         token: session.token,
       });
@@ -228,8 +262,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   // Manual check button when user finishes approval on PayPal
   const handleCheckPayPalStatus = async () => {
-    if (!session || !session.subscriptionId) return;
+    if (!session || !session.subscriptionId || pollInFlightRef.current) return;
     try {
+      pollInFlightRef.current = true;
       setIsVerifying(true);
       setErrorMessage('');
       const verifyRes = await verifyPaymentOnServer({
@@ -237,6 +272,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         planCode,
         billingCountry,
         provider: 'paypal',
+        userId: profile.workspaceUserId,
+        token: session.token,
         paypal_subscription_id: session.subscriptionId,
       });
 
@@ -250,6 +287,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     } catch (err: any) {
       setErrorMessage(err.message || 'PayPal subscription could not be confirmed as active.');
     } finally {
+      pollInFlightRef.current = false;
       setIsVerifying(false);
     }
   };

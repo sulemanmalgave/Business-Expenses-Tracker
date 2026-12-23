@@ -26,7 +26,7 @@ import {
   History
 } from 'lucide-react';
 
-import { Transaction, Category, UserProfile, RecurringBill, Client } from './types';
+import { Transaction, Category, UserProfile, RecurringBill, Client, InvoiceRecord } from './types';
 import { 
   DEFAULT_CATEGORIES, 
   DEFAULT_PROFILE, 
@@ -41,16 +41,21 @@ import {
   persistProfile, 
   persistRecurringBills,
   persistClients,
-  clearAllReceiptImages
+  persistInvoices,
+  deleteBusinessWorkspaceData,
+  getOrCreateWorkspaceUserId,
+  clearAllReceiptImages,
+  StoragePersistResult
 } from './utils/indexedDbStorage';
 import { processBillPayment } from './utils/recurringService';
 import {
   isSubscriptionActive,
+  parseExpiryTimestampMs,
   verifyPaymentOnServer,
   checkSubscriptionStatusOnServer,
   sanitizeRestoredProfile
 } from './utils/subscriptionService';
-import { isSessionUnlocked, lockSession } from './utils/authService';
+import { getAuthRecord, isSessionUnlocked, lockSession, resetAuthData } from './utils/authService';
 
 // Modular Views
 import { DashboardView } from './components/DashboardView';
@@ -85,13 +90,23 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [recurringBills, setRecurringBills] = useState<RecurringBill[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [invoiceInitialClient, setInvoiceInitialClient] = useState<Client | null>(null);
   const [isDark, setIsDark] = useState<boolean>(false);
   const [isDataLoaded, setIsDataLoaded] = useState<boolean>(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   // Corporate Multiple-business Entities state
   const [businessesList, setBusinessesList] = useState<{ id: string; name: string }[]>([]);
   const [activeBusinessId, setActiveBusinessId] = useState<string>('default');
+  const activeBusinessIdRef = useRef<string>('default');
+  const profileRef = useRef<UserProfile>(DEFAULT_PROFILE);
+  useEffect(() => {
+    activeBusinessIdRef.current = activeBusinessId;
+  }, [activeBusinessId]);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   // Modals state
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
@@ -102,10 +117,11 @@ export default function App() {
 
   // Undo delete notification state
   const [undoToast, setUndoToast] = useState<{ message: string; tx: Transaction } | null>(null);
-  const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Flag to automatically trigger Add transaction dialog on page transition
   const [autoOpenFormType, setAutoOpenFormType] = useState<'none' | 'income' | 'expense'>('none');
+  const [autoOpenClient, setAutoOpenClient] = useState<{ id?: string; name: string } | null>(null);
 
   // Profile Dropdown state
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -172,7 +188,7 @@ export default function App() {
     }
   };
 
-  // 6-digit PIN Authentication state
+  // 6-digit PIN Authentication state (Pro App Lock feature; never locks out expired subscribers)
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return isSessionUnlocked();
@@ -180,16 +196,36 @@ export default function App() {
 
   const handleAuthenticated = (userName: string) => {
     setIsAuthenticated(true);
-    if (!profile.ownerName || profile.ownerName === 'Business Owner') {
+    const current = profileRef.current;
+    if (!current.ownerName || current.ownerName === 'Business Owner') {
       handleUpdateProfile({
-        ...profile,
+        ...current,
         ownerName: userName,
         onboarded: true,
+        appLockEnabled: true,
       });
     }
   };
 
   const handleLockApp = () => {
+    const currentlyPro = isSubscriptionActive(profileRef.current);
+    if (!currentlyPro) {
+      setProfileMenuOpen(false);
+      handleUpgradeTrigger('6-digit PIN App Lock workspace protection is a Pro feature.');
+      return;
+    }
+    if (!getAuthRecord()) {
+      setProfileMenuOpen(false);
+      setActiveTab('settings');
+      setBillingNotification({
+        type: 'info',
+        message: 'Set up your 6-digit App Lock PIN in Settings before locking the workspace.',
+      });
+      return;
+    }
+    if (profileRef.current.appLockEnabled === false) {
+      handleUpdateProfile({ ...profileRef.current, appLockEnabled: true });
+    }
     lockSession();
     setIsAuthenticated(false);
     setProfileMenuOpen(false);
@@ -298,13 +334,17 @@ export default function App() {
   // Time tracker for header
   const [systemTime, setSystemTime] = useState(new Date());
 
+  // Guard against race where IndexedDB hydration finishes after PayPal return verification
+  const paypalReturnVerifiedRef = useRef<boolean>(false);
+
   // Check for PayPal return or cancel query parameters
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const urlParams = new URLSearchParams(window.location.search);
     const billingStatus = urlParams.get('billing');
     const sessionId = urlParams.get('session_id');
-    const planCode = (urlParams.get('plan') || 'pro_monthly') as 'pro_monthly' | 'pro_yearly';
+    const rawPlan = (urlParams.get('plan') || 'pro_monthly').toLowerCase();
+    const planCode: 'pro_monthly' | 'pro_yearly' = rawPlan === 'pro_yearly' ? 'pro_yearly' : 'pro_monthly';
     const subId = urlParams.get('subscription_id') || urlParams.get('token');
 
     if (billingStatus === 'success' && subId) {
@@ -319,21 +359,34 @@ export default function App() {
             planCode,
             billingCountry: 'INTL',
             provider: 'paypal',
+            userId: getOrCreateWorkspaceUserId(),
             paypal_subscription_id: subId,
           });
 
           if (result.success && result.subscription) {
-            handleUpdateProfile({
-              ...profile,
-              subscriptionPlan: result.subscription.planCode,
-              subscriptionStatus: 'active',
-              subscriptionExpiry: result.subscription.expiryDate,
-              subscriptionId: result.subscription.subscriptionId,
-              cancelAtPeriodEnd: false,
+            paypalReturnVerifiedRef.current = true;
+            setProfile((prev) => {
+              const updated: UserProfile = {
+                ...prev,
+                billingCountry: 'INTL',
+                subscriptionPlan: result.subscription!.planCode,
+                subscriptionStatus: result.subscription!.status,
+                subscriptionExpiry: result.subscription!.expiryDate,
+                subscriptionId: result.subscription!.subscriptionId,
+                subscriptionProvider: result.subscription!.provider,
+                subscriptionInterval: result.subscription!.interval,
+                subscriptionCurrency: result.subscription!.currency,
+                subscriptionAmount: result.subscription!.amount,
+                subscriptionSignature: result.subscription!.signature,
+                subscriptionLastVerified: new Date().toISOString(),
+                cancelAtPeriodEnd: result.subscription!.status === 'cancelled',
+              };
+              persistProfile(updated, activeBusinessIdRef.current).then(handlePersistFeedback);
+              return updated;
             });
             setBillingNotification({
               type: 'success',
-              message: '🎉 Your PayPal subscription has been verified and Pro features are fully activated!',
+              message: 'Your PayPal subscription has been verified and Pro features are activated.',
             });
           } else {
             setBillingNotification({
@@ -360,89 +413,183 @@ export default function App() {
     }
   }, []);
 
-  // 1. Initial Durable Database Hydration (IndexedDB + localStorage migration)
+  const handlePersistFeedback = (res: StoragePersistResult) => {
+    if (!res.ok) {
+      setStorageWarning(
+        res.error || 'Unable to save your latest change to device storage. Please export a JSON backup immediately.'
+      );
+    } else if (res.persistedTo === 'localStorage' && res.error) {
+      setStorageWarning(res.error);
+    }
+  };
+
+  // 1. Initial Durable Database Hydration (IndexedDB v3 + lossless localStorage migration)
   useEffect(() => {
+    const hasPendingPayPalReturn =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('billing') === 'success';
+
     const initData = async () => {
       try {
-        const data = await loadDurableData();
+        const storedActiveBiz = (() => {
+          try {
+            return localStorage.getItem('finance_app_active_business_id') || 'default';
+          } catch {
+            return 'default';
+          }
+        })();
+        setActiveBusinessId(storedActiveBiz);
+        activeBusinessIdRef.current = storedActiveBiz;
+
+        const data = await loadDurableData(storedActiveBiz);
         setTransactions(data.transactions);
         setCategories(data.categories);
-        const loadedProf = data.profile;
-        setProfile(loadedProf);
+        const loadedProf: UserProfile = {
+          ...data.profile,
+          workspaceUserId: data.profile.workspaceUserId || getOrCreateWorkspaceUserId(),
+        };
+        setProfile((prev) => {
+          // Never overwrite a newer PayPal return verification that completed while IndexedDB was loading
+          if (paypalReturnVerifiedRef.current) {
+            return {
+              ...loadedProf,
+              billingCountry: prev.billingCountry,
+              subscriptionPlan: prev.subscriptionPlan,
+              subscriptionStatus: prev.subscriptionStatus,
+              subscriptionExpiry: prev.subscriptionExpiry,
+              subscriptionId: prev.subscriptionId,
+              subscriptionProvider: prev.subscriptionProvider,
+              subscriptionInterval: prev.subscriptionInterval,
+              subscriptionCurrency: prev.subscriptionCurrency,
+              subscriptionAmount: prev.subscriptionAmount,
+              cancelAtPeriodEnd: prev.cancelAtPeriodEnd,
+              subscriptionSignature: prev.subscriptionSignature,
+              subscriptionLastVerified: prev.subscriptionLastVerified,
+            };
+          }
+          return loadedProf;
+        });
         setRecurringBills(data.recurringBills || []);
         setClients(data.clients || []);
+        setInvoices(data.invoices || []);
+        if (data.storageWarning) {
+          setStorageWarning(data.storageWarning);
+        }
 
-        // Centralized Entitlement Integrity: Verify stored Pro subscription with server
+        // Centralized Entitlement Integrity: verify stored subscription without downgrading on transient outages.
+        // Skip if PayPal return redirect is actively verifying a brand-new subscription on this mount.
         const plan = (loadedProf.subscriptionPlan || 'free').toLowerCase();
-        if (plan !== 'free') {
+        if (!hasPendingPayPalReturn && !paypalReturnVerifiedRef.current && (plan !== 'free' || Boolean(loadedProf.subscriptionId))) {
           if (loadedProf.subscriptionId) {
-            checkSubscriptionStatusOnServer(loadedProf.subscriptionId, loadedProf.subscriptionProvider).then((res) => {
-              if (res.success && res.subscription) {
-                const isActive = res.subscription.status === 'active' || 
-                  (res.subscription.status === 'cancelled' && new Date(res.subscription.expiryDate).getTime() > Date.now());
-                if (isActive) {
-                  const updated: UserProfile = {
-                    ...loadedProf,
-                    subscriptionStatus: res.subscription.status,
-                    subscriptionExpiry: res.subscription.expiryDate,
-                    cancelAtPeriodEnd: res.subscription.cancelAtPeriodEnd || false,
-                  };
-                  setProfile(updated);
-                  persistProfile(updated);
-                } else {
-                  const updated: UserProfile = {
-                    ...loadedProf,
-                    subscriptionPlan: 'free',
-                    subscriptionStatus: 'expired',
-                  };
-                  setProfile(updated);
-                  persistProfile(updated);
+            checkSubscriptionStatusOnServer(
+              loadedProf.subscriptionId,
+              loadedProf.subscriptionProvider,
+              loadedProf.subscriptionSignature
+            )
+              .then((res) => {
+                if (paypalReturnVerifiedRef.current) return;
+                if (res.uncertain) {
+                  // Transient server/provider outage: preserve existing valid subscriber unless local expiry passed
+                  const expMs = parseExpiryTimestampMs(loadedProf.subscriptionExpiry);
+                  if (!isNaN(expMs) && expMs <= Date.now()) {
+                    setProfile((prev) => {
+                      const updated: UserProfile = {
+                        ...prev,
+                        subscriptionStatus: 'expired',
+                      };
+                      persistProfile(updated, activeBusinessIdRef.current).then(handlePersistFeedback);
+                      return updated;
+                    });
+                  }
+                  return;
                 }
-              } else {
-                // Subscription ID not found in verified server cache -> revert to Free
-                const updated: UserProfile = {
-                  ...loadedProf,
-                  subscriptionPlan: 'free',
-                  subscriptionStatus: 'expired',
-                };
-                setProfile(updated);
-                persistProfile(updated);
-              }
-            }).catch(() => {
-              // Network/offline error: check local expiry
-              if (loadedProf.subscriptionExpiry && new Date(loadedProf.subscriptionExpiry).getTime() <= Date.now()) {
-                const updated: UserProfile = {
-                  ...loadedProf,
-                  subscriptionPlan: 'free',
-                  subscriptionStatus: 'expired',
-                };
-                setProfile(updated);
-                persistProfile(updated);
-              }
-            });
+                if (res.success && res.subscription) {
+                  const subStatus = (res.subscription.status || '').toLowerCase();
+                  const expMs = parseExpiryTimestampMs(res.subscription.expiryDate || loadedProf.subscriptionExpiry);
+                  const isActive =
+                    subStatus === 'active' ||
+                    (subStatus === 'cancelled' && !isNaN(expMs) && expMs > Date.now());
+                  setProfile((prev) => {
+                    const updated: UserProfile = isActive
+                      ? {
+                          ...prev,
+                          subscriptionPlan: res.subscription!.planCode || prev.subscriptionPlan,
+                          subscriptionStatus: subStatus as UserProfile['subscriptionStatus'],
+                          subscriptionExpiry: res.subscription!.expiryDate || prev.subscriptionExpiry,
+                          cancelAtPeriodEnd: Boolean(res.subscription!.cancelAtPeriodEnd),
+                          subscriptionSignature: res.subscription!.signature || prev.subscriptionSignature,
+                          subscriptionLastVerified: new Date().toISOString(),
+                        }
+                      : {
+                          ...prev,
+                          subscriptionPlan: res.subscription!.planCode || prev.subscriptionPlan,
+                          subscriptionStatus: (subStatus || 'expired') as UserProfile['subscriptionStatus'],
+                          subscriptionExpiry: res.subscription!.expiryDate || prev.subscriptionExpiry,
+                          cancelAtPeriodEnd: Boolean(res.subscription!.cancelAtPeriodEnd),
+                          subscriptionSignature: res.subscription!.signature || prev.subscriptionSignature,
+                          subscriptionLastVerified: new Date().toISOString(),
+                        };
+                    persistProfile(updated, activeBusinessIdRef.current).then(handlePersistFeedback);
+                    return updated;
+                  });
+                } else if (res.uncertain === false) {
+                  // Explicitly not found (404) in persistent billing DB -> revert entitlement cleanly (data & subscriptionId stay safe)
+                  setProfile((prev) => {
+                    const updated: UserProfile = {
+                      ...prev,
+                      subscriptionStatus: 'expired',
+                    };
+                    persistProfile(updated, activeBusinessIdRef.current).then(handlePersistFeedback);
+                    return updated;
+                  });
+                }
+              })
+              .catch(() => {
+                if (paypalReturnVerifiedRef.current) return;
+                // Offline / network error: preserve until local paid expiry passes
+                const expMs = parseExpiryTimestampMs(loadedProf.subscriptionExpiry);
+                if (!isNaN(expMs) && expMs <= Date.now()) {
+                  setProfile((prev) => {
+                    const updated: UserProfile = {
+                      ...prev,
+                      subscriptionStatus: 'expired',
+                    };
+                    persistProfile(updated, activeBusinessIdRef.current).then(handlePersistFeedback);
+                    return updated;
+                  });
+                }
+              });
           } else {
-            // Local Pro flag without valid subscription ID -> revert to Free
+            // Local Pro flag with zero subscription ID -> revert to Free without touching financial records
             const updated: UserProfile = {
               ...loadedProf,
               subscriptionPlan: 'free',
               subscriptionStatus: 'expired',
             };
             setProfile(updated);
-            persistProfile(updated);
+            persistProfile(updated, storedActiveBiz).then(handlePersistFeedback);
           }
         }
 
         // Multiple businesses list
         const storedBusinesses = localStorage.getItem('finance_app_businesses_list');
         if (storedBusinesses) {
-          setBusinessesList(JSON.parse(storedBusinesses));
+          const parsedBiz = JSON.parse(storedBusinesses);
+          if (Array.isArray(parsedBiz) && parsedBiz.length > 0) {
+            setBusinessesList(parsedBiz);
+          } else {
+            const defaultCompanyList = [{ id: 'default', name: data.profile.businessName || 'Business Workspace' }];
+            setBusinessesList(defaultCompanyList);
+            localStorage.setItem('finance_app_businesses_list', JSON.stringify(defaultCompanyList));
+          }
         } else {
-          const defaultCompanyList = [{ id: 'default', name: data.profile.businessName || 'Business Expense Tracker' }];
+          const defaultCompanyList = [{ id: 'default', name: data.profile.businessName || 'Business Workspace' }];
           setBusinessesList(defaultCompanyList);
           localStorage.setItem('finance_app_businesses_list', JSON.stringify(defaultCompanyList));
         }
       } catch (err) {
-        console.warn('Initialization error, falling back:', err);
+        console.warn('Initialization error:', err);
+        setStorageWarning('Could not fully initialize local database storage. Export a backup if you have existing data.');
       } finally {
         setIsDataLoaded(true);
       }
@@ -470,108 +617,168 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Synchronize state updates to Durable Storage
-  const updateTransactionsState = (updatedList: Transaction[]) => {
-    setTransactions(updatedList);
-    persistTransactions(updatedList);
+  // Synchronize state updates to Durable Storage (scoped per activeBusinessId)
+  const updateTransactionsState = (updater: Transaction[] | ((prev: Transaction[]) => Transaction[])) => {
+    setTransactions((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistTransactions(next, activeBusinessIdRef.current).then(handlePersistFeedback);
+      return next;
+    });
   };
 
-  const updateCategoriesState = (updatedCats: Category[]) => {
-    setCategories(updatedCats);
-    persistCategories(updatedCats);
+  const updateCategoriesState = (updater: Category[] | ((prev: Category[]) => Category[])) => {
+    setCategories((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistCategories(next, activeBusinessIdRef.current).then(handlePersistFeedback);
+      return next;
+    });
   };
 
   const handleUpdateProfile = (updatedProfile: UserProfile) => {
-    setProfile(updatedProfile);
-    persistProfile(updatedProfile);
+    const withUserId: UserProfile = {
+      ...updatedProfile,
+      workspaceUserId: updatedProfile.workspaceUserId || getOrCreateWorkspaceUserId(),
+    };
+    setProfile(withUserId);
+    persistProfile(withUserId, activeBusinessIdRef.current).then(handlePersistFeedback);
 
-    // Keep name in entities list updated
     setBusinessesList((prev) => {
-      const updated = prev.map((b) => (b.id === activeBusinessId ? { ...b, name: updatedProfile.businessName } : b));
-      localStorage.setItem('finance_app_businesses_list', JSON.stringify(updated));
+      const updated = prev.map((b) => (b.id === activeBusinessIdRef.current ? { ...b, name: withUserId.businessName } : b));
+      try {
+        localStorage.setItem('finance_app_businesses_list', JSON.stringify(updated));
+      } catch {
+        // Ignore
+      }
       return updated;
     });
   };
 
-  const updateRecurringBillsState = (updatedBills: RecurringBill[]) => {
-    setRecurringBills(updatedBills);
-    persistRecurringBills(updatedBills);
+  const updateRecurringBillsState = (updater: RecurringBill[] | ((prev: RecurringBill[]) => RecurringBill[])) => {
+    setRecurringBills((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistRecurringBills(next, activeBusinessIdRef.current).then(handlePersistFeedback);
+      return next;
+    });
   };
 
-  const updateClientsState = (updatedList: Client[]) => {
-    setClients(updatedList);
-    persistClients(updatedList);
+  const updateClientsState = (updater: Client[] | ((prev: Client[]) => Client[])) => {
+    setClients((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistClients(next, activeBusinessIdRef.current).then(handlePersistFeedback);
+      return next;
+    });
+  };
+
+  const updateInvoicesState = (updater: InvoiceRecord[] | ((prev: InvoiceRecord[]) => InvoiceRecord[])) => {
+    setInvoices((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistInvoices(next, activeBusinessIdRef.current).then(handlePersistFeedback);
+      return next;
+    });
+  };
+
+  const handleSaveInvoice = (inv: InvoiceRecord) => {
+    updateInvoicesState((prev) => {
+      const exists = prev.some((i) => i.id === inv.id);
+      return exists ? prev.map((i) => (i.id === inv.id ? inv : i)) : [inv, ...prev];
+    });
   };
 
   const handleSaveClient = (client: Client) => {
-    const exists = clients.some((c) => c.id === client.id);
-    let updated: Client[];
-    if (exists) {
-      updated = clients.map((c) => (c.id === client.id ? client : c));
-    } else {
-      updated = [client, ...clients];
-    }
-    updateClientsState(updated);
+    updateClientsState((prev) => {
+      const exists = prev.some((c) => c.id === client.id);
+      return exists ? prev.map((c) => (c.id === client.id ? client : c)) : [client, ...prev];
+    });
   };
 
   const handleArchiveClient = (clientId: string) => {
-    const updated = clients.map((c) => (c.id === clientId ? { ...c, isArchived: true, updatedAt: new Date().toISOString() } : c));
-    updateClientsState(updated);
+    updateClientsState((prev) =>
+      prev.map((c) => (c.id === clientId ? { ...c, isArchived: true, updatedAt: new Date().toISOString() } : c))
+    );
   };
 
   const handleUnarchiveClient = (clientId: string) => {
-    const updated = clients.map((c) => (c.id === clientId ? { ...c, isArchived: false, updatedAt: new Date().toISOString() } : c));
-    updateClientsState(updated);
+    updateClientsState((prev) =>
+      prev.map((c) => (c.id === clientId ? { ...c, isArchived: false, updatedAt: new Date().toISOString() } : c))
+    );
   };
 
   const isPremium = isSubscriptionActive(profile);
-  const invoiceCount = transactions.filter(
-    (t) =>
-      (t.description || '').startsWith('Invoice #') ||
-      (t.description || '').startsWith('Estimate #') ||
-      (t.description || '').includes('INV-')
-  ).length;
 
-  const daysUntilExpiry = profile.subscriptionExpiry 
-    ? Math.ceil((new Date(profile.subscriptionExpiry).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
+  // Merge structured IndexedDB invoice count with legacy invoice transactions (deduped by invoiceNumber)
+  const invoiceCount = useMemo(() => {
+    const knownDocNums = new Set(invoices.map((i) => i.documentNumber));
+    let legacyCount = 0;
+    for (const t of transactions) {
+      if (t.invoiceNumber && knownDocNums.has(t.invoiceNumber)) continue;
+      if (
+        t.isInvoice ||
+        (t.description || '').startsWith('Invoice #') ||
+        (t.description || '').startsWith('Estimate #')
+      ) {
+        legacyCount++;
+      }
+    }
+    return invoices.length + legacyCount;
+  }, [invoices, transactions]);
+
+  const daysUntilExpiry = profile.subscriptionExpiry
+    ? (() => {
+        const expMs = parseExpiryTimestampMs(profile.subscriptionExpiry);
+        return isNaN(expMs) ? null : Math.ceil((expMs - Date.now()) / (1000 * 60 * 60 * 24));
+      })()
     : null;
 
-  // Upgrade prompt handler
   const handleUpgradeTrigger = (reason?: string) => {
     setUpgradeReason(reason || '');
     setUpgradeModalOpen(true);
   };
 
-  // Multiple Business Switcher actions
-  const handleSwitchBusiness = (newBizId: string) => {
+  // Multiple Business Switcher actions (full IndexedDB workspace scoping)
+  const handleSwitchBusiness = async (newBizId: string) => {
+    const prevProfile = profileRef.current;
     setActiveBusinessId(newBizId);
-    localStorage.setItem('finance_app_active_business_id', newBizId);
-
-    const txKey = newBizId === 'default' ? STORAGE_KEYS.TRANSACTIONS : `finance_app_transactions_${newBizId}`;
-    const catKey = newBizId === 'default' ? STORAGE_KEYS.CATEGORIES : `finance_app_categories_${newBizId}`;
-    const profKey = newBizId === 'default' ? STORAGE_KEYS.PROFILE : `finance_app_profile_${newBizId}`;
-
-    const storedTxs = localStorage.getItem(txKey);
-    setTransactions(storedTxs ? JSON.parse(storedTxs) : []);
-
-    const storedCats = localStorage.getItem(catKey);
-    setCategories(storedCats ? JSON.parse(storedCats) : DEFAULT_CATEGORIES);
-
-    const storedProf = localStorage.getItem(profKey);
-    if (storedProf) {
-      setProfile(JSON.parse(storedProf));
-    } else {
-      const clonedProf: UserProfile = {
-        ...profile,
-        businessName: businessesList.find((b) => b.id === newBizId)?.name || 'New Entity LLC',
-        onboarded: true,
-      };
-      setProfile(clonedProf);
-      localStorage.setItem(profKey, JSON.stringify(clonedProf));
+    activeBusinessIdRef.current = newBizId;
+    try {
+      localStorage.setItem('finance_app_active_business_id', newBizId);
+    } catch {
+      // Ignore
     }
+
+    const data = await loadDurableData(newBizId);
+    setTransactions(data.transactions);
+    setCategories(data.categories);
+    setRecurringBills(data.recurringBills || []);
+    setClients(data.clients || []);
+    setInvoices(data.invoices || []);
+    if (data.storageWarning) setStorageWarning(data.storageWarning);
+
+    // Keep verified account-level subscription state consistent across workspaces
+    const bizName = businessesList.find((b) => b.id === newBizId)?.name || data.profile.businessName;
+    const syncedProfile: UserProfile = {
+      ...data.profile,
+      businessName: bizName || prevProfile.businessName,
+      onboarded: true,
+      workspaceUserId: prevProfile.workspaceUserId || data.profile.workspaceUserId || getOrCreateWorkspaceUserId(),
+      appLockEnabled: prevProfile.appLockEnabled,
+      billingCountry: prevProfile.billingCountry,
+      subscriptionPlan: prevProfile.subscriptionPlan,
+      subscriptionStatus: prevProfile.subscriptionStatus,
+      subscriptionExpiry: prevProfile.subscriptionExpiry,
+      subscriptionId: prevProfile.subscriptionId,
+      subscriptionProvider: prevProfile.subscriptionProvider,
+      subscriptionInterval: prevProfile.subscriptionInterval,
+      subscriptionCurrency: prevProfile.subscriptionCurrency,
+      subscriptionAmount: prevProfile.subscriptionAmount,
+      cancelAtPeriodEnd: prevProfile.cancelAtPeriodEnd,
+      subscriptionSignature: prevProfile.subscriptionSignature,
+      subscriptionLastVerified: prevProfile.subscriptionLastVerified,
+    };
+    setProfile(syncedProfile);
+    persistProfile(syncedProfile, newBizId).then(handlePersistFeedback);
   };
 
-  const handleCreateBusiness = (name: string) => {
+  const handleCreateBusiness = async (name: string) => {
     if (!isPremium && businessesList.length >= 1) {
       handleUpgradeTrigger('Managing separate corporate entities is a Pro capability.');
       return;
@@ -579,50 +786,96 @@ export default function App() {
     const newId = `biz_${Date.now()}`;
     const updatedList = [...businessesList, { id: newId, name }];
     setBusinessesList(updatedList);
-    localStorage.setItem('finance_app_businesses_list', JSON.stringify(updatedList));
-    handleSwitchBusiness(newId);
+    try {
+      localStorage.setItem('finance_app_businesses_list', JSON.stringify(updatedList));
+    } catch {
+      // Ignore
+    }
+    const newProfile: UserProfile = {
+      ...DEFAULT_PROFILE,
+      businessName: name,
+      ownerName: profileRef.current.ownerName,
+      email: profileRef.current.email,
+      currency: profileRef.current.currency,
+      taxRate: profileRef.current.taxRate,
+      onboarded: true,
+      workspaceUserId: profileRef.current.workspaceUserId || getOrCreateWorkspaceUserId(),
+      appLockEnabled: profileRef.current.appLockEnabled,
+      billingCountry: profileRef.current.billingCountry,
+      subscriptionPlan: profileRef.current.subscriptionPlan,
+      subscriptionStatus: profileRef.current.subscriptionStatus,
+      subscriptionExpiry: profileRef.current.subscriptionExpiry,
+      subscriptionId: profileRef.current.subscriptionId,
+      subscriptionProvider: profileRef.current.subscriptionProvider,
+      subscriptionInterval: profileRef.current.subscriptionInterval,
+      subscriptionCurrency: profileRef.current.subscriptionCurrency,
+      subscriptionAmount: profileRef.current.subscriptionAmount,
+      cancelAtPeriodEnd: profileRef.current.cancelAtPeriodEnd,
+      subscriptionSignature: profileRef.current.subscriptionSignature,
+      subscriptionLastVerified: profileRef.current.subscriptionLastVerified,
+    };
+    await persistProfile(newProfile, newId);
+    await handleSwitchBusiness(newId);
   };
 
-  const handleDeleteBusiness = (targetId: string) => {
+  const handleDeleteBusiness = async (targetId: string) => {
     if (targetId === 'default') return;
     const updatedList = businessesList.filter((b) => b.id !== targetId);
     setBusinessesList(updatedList);
-    localStorage.setItem('finance_app_businesses_list', JSON.stringify(updatedList));
-
-    localStorage.removeItem(`finance_app_transactions_${targetId}`);
-    localStorage.removeItem(`finance_app_categories_${targetId}`);
-    localStorage.removeItem(`finance_app_profile_${targetId}`);
-
-    handleSwitchBusiness('default');
+    try {
+      localStorage.setItem('finance_app_businesses_list', JSON.stringify(updatedList));
+      localStorage.removeItem(`finance_app_transactions_${targetId}`);
+      localStorage.removeItem(`finance_app_categories_${targetId}`);
+      localStorage.removeItem(`finance_app_profile_${targetId}`);
+      localStorage.removeItem(`finance_app_clients_${targetId}`);
+      localStorage.removeItem(`finance_app_recurring_bills_${targetId}`);
+      localStorage.removeItem(`finance_app_invoices_${targetId}`);
+    } catch {
+      // Ignore
+    }
+    await deleteBusinessWorkspaceData(targetId);
+    await handleSwitchBusiness('default');
   };
 
-  // Transactions CRUD Action Operators
+  // Transactions CRUD Action Operators (functional updaters prevent stale drops)
   const handleAddTransaction = (newTx: Omit<Transaction, 'id'>) => {
     const freshPayload: Transaction = {
       ...newTx,
-      id: `tx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      businessId: activeBusinessIdRef.current,
+      id: `tx_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
       createdAt: newTx.createdAt || new Date().toISOString(),
     };
-    const updatedList = [freshPayload, ...transactions];
-    updateTransactionsState(updatedList);
+    updateTransactionsState((prev) => [freshPayload, ...prev]);
+  };
+
+  const handleAddTransactions = (newTxs: Omit<Transaction, 'id'>[]) => {
+    if (newTxs.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const baseTs = Date.now();
+    const freshPayloads: Transaction[] = newTxs.map((tx, idx) => ({
+      ...tx,
+      businessId: activeBusinessIdRef.current,
+      id: `tx_${baseTs}_${idx}_${Math.floor(Math.random() * 100000)}`,
+      createdAt: tx.createdAt || nowIso,
+    }));
+    updateTransactionsState((prev) => [...freshPayloads, ...prev]);
   };
 
   const handleEditTransaction = (id: string, updatedPayload: Partial<Transaction>) => {
-    const updatedList = transactions.map((t) => (t.id === id ? { ...t, ...updatedPayload, updatedAt: new Date().toISOString() } : t));
-    updateTransactionsState(updatedList);
+    updateTransactionsState((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...updatedPayload, updatedAt: new Date().toISOString() } : t))
+    );
   };
 
   const handleDeleteTransaction = (id: string) => {
     const target = transactions.find((t) => t.id === id);
     if (!target) return;
 
-    const updatedList = transactions.filter((t) => t.id !== id);
-    updateTransactionsState(updatedList);
+    updateTransactionsState((prev) => prev.filter((t) => t.id !== id));
 
-    // Provide safe Undo capability
     if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
     setUndoToast({
-      message: `Deleted "${target.description}" (${formatCurrency(target.amount, profile.currency)})`,
+      message: `Deleted "${target.description}" (${formatCurrency(target.amount, target.currency || profile.currency)})`,
       tx: target,
     });
 
@@ -633,156 +886,176 @@ export default function App() {
 
   const handleUndoDelete = () => {
     if (!undoToast) return;
-    const restored = [undoToast.tx, ...transactions];
-    updateTransactionsState(restored);
+    const restoredTx = undoToast.tx;
+    updateTransactionsState((prev) => (prev.some((t) => t.id === restoredTx.id) ? prev : [restoredTx, ...prev]));
     setUndoToast(null);
     if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
   };
 
   // Custom Category Operators
   const handleAddCustomCategory = (name: string, type: 'income' | 'expense') => {
-    const exists = categories.some((c) => c.name.toLowerCase() === name.toLowerCase() && c.type === type);
-    if (exists) return;
-
+    const trimmed = name.trim();
+    if (!trimmed) return;
     const newCategory: Category = {
-      id: `cat_custom_${Date.now()}`,
-      name,
+      id: `cat_custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: trimmed,
       type,
       color: type === 'income' ? '#059669' : '#e11d48',
       icon: type === 'income' ? 'Coins' : 'Tag',
       isCustom: true,
     };
-    const updatedCats = [...categories, newCategory];
-    updateCategoriesState(updatedCats);
+    updateCategoriesState((prev) => {
+      if (prev.some((c) => c.name.toLowerCase() === trimmed.toLowerCase() && c.type === type)) {
+        return prev;
+      }
+      return [...prev, newCategory];
+    });
   };
 
   const handleDeleteCustomCategory = (id: string) => {
     const targetCat = categories.find((c) => c.id === id);
     if (!targetCat) return;
-
-    const updatedCats = categories.filter((c) => c.id !== id);
     const fallbackName = targetCat.type === 'income' ? 'Miscellaneous Income' : 'Other Expenses';
 
-    const updatedTxs = transactions.map((t) => {
-      if (t.type === targetCat.type && t.category === targetCat.name) {
-        return { ...t, category: fallbackName };
-      }
-      return t;
-    });
-
-    updateCategoriesState(updatedCats);
-    updateTransactionsState(updatedTxs);
+    updateCategoriesState((prev) => prev.filter((c) => c.id !== id));
+    updateTransactionsState((prev) =>
+      prev.map((t) =>
+        t.type === targetCat.type && t.category === targetCat.name ? { ...t, category: fallbackName } : t
+      )
+    );
   };
 
   // Recurring Bills operators
   const handleSaveRecurringBill = (bill: RecurringBill) => {
-    const exists = recurringBills.some((b) => b.id === bill.id);
-    let updated: RecurringBill[];
-    if (exists) {
-      updated = recurringBills.map((b) => (b.id === bill.id ? bill : b));
-    } else {
-      updated = [bill, ...recurringBills];
-    }
-    updateRecurringBillsState(updated);
+    updateRecurringBillsState((prev) => {
+      const exists = prev.some((b) => b.id === bill.id);
+      return exists ? prev.map((b) => (b.id === bill.id ? bill : b)) : [bill, ...prev];
+    });
   };
 
   const handleDeleteRecurringBill = (id: string) => {
-    const updated = recurringBills.filter((b) => b.id !== id);
-    updateRecurringBillsState(updated);
+    updateRecurringBillsState((prev) => prev.filter((b) => b.id !== id));
   };
 
   const handleMarkBillPaid = (bill: RecurringBill) => {
-    const { updatedBill, newTransaction } = processBillPayment(bill, undefined, profile.currency || 'USD');
+    const { updatedBill, newTransaction } = processBillPayment(bill, undefined, profile.currency || 'INR');
     handleAddTransaction(newTransaction);
     handleSaveRecurringBill(updatedBill);
   };
 
   // Restore entire backup (strictly preserves current verified subscription entitlement)
   const handleRestoreData = (
-    restoredTxs: Transaction[], 
-    restoredCats?: Category[], 
+    restoredTxs: Transaction[],
+    restoredCats?: Category[],
     restoredProf?: UserProfile,
     restoredBills?: RecurringBill[],
-    restoredClients?: Client[]
+    restoredClients?: Client[],
+    restoredInvoices?: InvoiceRecord[]
   ) => {
     if (restoredTxs) updateTransactionsState(restoredTxs);
     if (restoredCats && restoredCats.length > 0) updateCategoriesState(restoredCats);
     if (restoredProf) {
-      handleUpdateProfile(sanitizeRestoredProfile(restoredProf, profile));
+      handleUpdateProfile(sanitizeRestoredProfile(restoredProf, profileRef.current));
     }
     if (restoredBills) updateRecurringBillsState(restoredBills);
     if (restoredClients) updateClientsState(restoredClients);
+    if (restoredInvoices) updateInvoicesState(restoredInvoices);
   };
 
   // CSV ingest
   const handleImportTransactions = (imported: Omit<Transaction, 'id'>[]) => {
-    const freshRows: Transaction[] = imported.map((r, i) => ({
-      ...r,
-      id: `tx_imported_${Date.now()}_${i}_${Math.floor(Math.random() * 1000)}`,
-    }));
-    updateTransactionsState([...freshRows, ...transactions]);
+    handleAddTransactions(imported);
   };
 
-  const handleResetToDemo = () => {
-    const demo = getStarterTransactions();
-    const demoProfile = sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profile);
-
-    updateTransactionsState(demo);
-    updateCategoriesState(DEFAULT_CATEGORIES);
-    handleUpdateProfile(demoProfile);
-    setActiveTab('dashboard');
-  };
+  // Dev-only demo loader (never exposed in production builds)
+  const handleResetToDemo = import.meta.env.DEV
+    ? () => {
+        const demo = getStarterTransactions();
+        const demoProfile = sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profileRef.current);
+        updateTransactionsState(demo);
+        updateCategoriesState(DEFAULT_CATEGORIES);
+        handleUpdateProfile(demoProfile);
+        setActiveTab('dashboard');
+      }
+    : undefined;
 
   const handleClearAll = () => {
     updateTransactionsState([]);
     updateCategoriesState(DEFAULT_CATEGORIES.filter((c) => !c.isCustom));
-    handleUpdateProfile(sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profile));
+    handleUpdateProfile(sanitizeRestoredProfile({ ...DEFAULT_PROFILE, onboarded: true }, profileRef.current));
     setActiveTab('dashboard');
   };
 
-  const handleResetApplication = () => {
-    updateTransactionsState([]);
-    updateCategoriesState(DEFAULT_CATEGORIES);
-    updateRecurringBillsState([]);
-    updateClientsState([]);
-    clearAllReceiptImages();
-    setRecentSearches([]);
+  const handleResetApplication = async (alsoResetAuth: boolean = false) => {
+    const currentBizList = businessesList;
+    const preservedSubProfile: UserProfile = {
+      ...sanitizeRestoredProfile({ ...DEFAULT_PROFILE }, profileRef.current),
+      onboarded: false,
+      appLockEnabled: alsoResetAuth ? false : profileRef.current.appLockEnabled,
+    };
 
-    try {
-      // Clear secondary business workspaces and auxiliary local data
-      businessesList.forEach((b) => {
-        if (b.id !== 'default') {
+    for (const b of currentBizList) {
+      if (b.id !== 'default') {
+        await deleteBusinessWorkspaceData(b.id);
+        try {
           localStorage.removeItem(`finance_app_transactions_${b.id}`);
           localStorage.removeItem(`finance_app_categories_${b.id}`);
           localStorage.removeItem(`finance_app_profile_${b.id}`);
+          localStorage.removeItem(`finance_app_clients_${b.id}`);
+          localStorage.removeItem(`finance_app_recurring_bills_${b.id}`);
+          localStorage.removeItem(`finance_app_invoices_${b.id}`);
+        } catch {
+          // Ignore
         }
-      });
+      }
+    }
+
+    activeBusinessIdRef.current = 'default';
+    setActiveBusinessId('default');
+    setTransactions([]);
+    setCategories(DEFAULT_CATEGORIES);
+    setRecurringBills([]);
+    setClients([]);
+    setInvoices([]);
+    setRecentSearches([]);
+
+    await Promise.all([
+      persistTransactions([], 'default'),
+      persistCategories(DEFAULT_CATEGORIES, 'default'),
+      persistRecurringBills([], 'default'),
+      persistClients([], 'default'),
+      persistInvoices([], 'default'),
+      clearAllReceiptImages(),
+    ]);
+
+    try {
       localStorage.removeItem('bet_recent_searches');
       localStorage.removeItem('finance_app_pre_restore_safety_snapshot');
       localStorage.removeItem('finance_app_last_backup');
       localStorage.setItem('finance_app_active_business_id', 'default');
       const resetBizList = [{ id: 'default', name: DEFAULT_PROFILE.businessName }];
       setBusinessesList(resetBizList);
-      setActiveBusinessId('default');
       localStorage.setItem('finance_app_businesses_list', JSON.stringify(resetBizList));
-    } catch (_) {}
+    } catch {
+      // Ignore
+    }
 
-    const initialProfile = { ...DEFAULT_PROFILE, onboarded: false };
-    handleUpdateProfile(initialProfile);
+    if (alsoResetAuth) {
+      resetAuthData();
+      setIsAuthenticated(true);
+    }
+
+    handleUpdateProfile(preservedSubProfile);
     setActiveTab('dashboard');
   };
 
   // Quick Add action
   const handleQuickAdd = (type: 'income' | 'expense') => {
+    setAutoOpenClient(null);
     setAutoOpenFormType(type);
-    if (type === 'income') {
-      setActiveTab('income');
-    } else {
-      setActiveTab('expenses');
-    }
+    setActiveTab(type === 'income' ? 'income' : 'expenses');
   };
 
-  // Simplified, business-standard Navigation Items (Phase 2 compliance)
   const NAV_ITEMS = [
     { id: 'dashboard', label: 'Dashboard', icon: Layers },
     { id: 'expenses', label: 'Expenses', icon: TrendingDown },
@@ -797,6 +1070,19 @@ export default function App() {
   ];
 
   const ActiveIcon = NAV_ITEMS.find((n) => n.id === activeTab)?.icon || Layers;
+
+  // Dynamic quick search suggestions derived from actual workspace records
+  const searchSuggestions = useMemo(() => {
+    const dynamic = new Set<string>();
+    for (const c of clients.slice(0, 2)) {
+      if (c.name) dynamic.add(c.name);
+    }
+    for (const cat of categories) {
+      if (dynamic.size >= 4) break;
+      if (cat.name) dynamic.add(cat.name);
+    }
+    return Array.from(dynamic).slice(0, 4);
+  }, [clients, categories]);
 
   // Publicly accessible legal pages (/privacy and /terms) without requiring login or onboarding
   if (publicLegalView === 'privacy') {
@@ -817,14 +1103,33 @@ export default function App() {
     );
   }
 
-  // Enforce 6-digit PIN login before app access
-  if (!isAuthenticated) {
+  // Wait for durable hydration before evaluating Pro App Lock gate (prevents flash or false lockout on expiry)
+  if (!isDataLoaded) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-slate-500 dark:text-slate-400 text-xs font-semibold">
+        <div className="flex items-center gap-2.5">
+          <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
+          <span>Loading your local ledger...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Enforce 6-digit PIN App Lock ONLY for active Pro subscribers with App Lock enabled & configured.
+  // Expired or Free users are never locked out of their financial records.
+  const shouldEnforceAppLock =
+    isPremium && profile.appLockEnabled !== false && Boolean(getAuthRecord()) && !isAuthenticated;
+
+  if (shouldEnforceAppLock) {
     return (
       <AuthScreen
         onAuthenticated={handleAuthenticated}
         initialUserName={profile.ownerName && profile.ownerName !== 'Business Owner' ? profile.ownerName : ''}
         onOpenPrivacy={() => openPublicLegalPage('privacy')}
         onOpenTerms={() => openPublicLegalPage('terms')}
+        onFactoryResetWorkspace={() => {
+          handleResetApplication(true);
+        }}
       />
     );
   }
@@ -834,18 +1139,20 @@ export default function App() {
       <OnboardingWizard
         onOpenPrivacy={() => openPublicLegalPage('privacy')}
         onComplete={(newProfile) => {
-          handleUpdateProfile(sanitizeRestoredProfile(newProfile, profile));
-          const defaultCompanyList = [{ id: 'default', name: newProfile.businessName || 'Business Expense Tracker' }];
-          setBusinessesList(defaultCompanyList);
-          localStorage.setItem('finance_app_businesses_list', JSON.stringify(defaultCompanyList));
-          updateTransactionsState([]);
+          const sanitized = sanitizeRestoredProfile(newProfile, profileRef.current);
+          handleUpdateProfile(sanitized);
+          if (businessesList.length === 0) {
+            const defaultCompanyList = [{ id: 'default', name: newProfile.businessName || 'Business Workspace' }];
+            setBusinessesList(defaultCompanyList);
+            localStorage.setItem('finance_app_businesses_list', JSON.stringify(defaultCompanyList));
+          }
         }}
       />
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans flex text-slate-900 dark:text-slate-100 transition-colors duration-200">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans flex text-slate-900 dark:text-slate-100 transition-colors duration-200 overflow-x-hidden">
       
       {/* SIDEBAR NAVIGATION - DESKTOP RAIL */}
       <aside className="hidden lg:flex flex-col w-64 bg-[#0F172A] border-r border-slate-800 shrink-0 select-none">
@@ -927,15 +1234,17 @@ export default function App() {
               {profile.currency}
             </span>
           </div>
-          <span className="text-[9.5px] text-slate-500">Owner: {profile.ownerName}</span>
+          <span className="text-[9.5px] text-slate-500">
+            {profile.ownerName ? `Owner: ${profile.ownerName}` : 'Local Workspace'}
+          </span>
           {isPremium ? (
             <div className="flex items-center space-x-1 font-mono text-[9px] text-blue-400 font-bold">
-              <span>★ Pro {profile.subscriptionInterval === 'year' || profile.subscriptionPlan === 'pro_yearly' ? 'Yearly' : 'Monthly'}</span>
+              <span>★ Pro {profile.subscriptionInterval === 'year' || (profile.subscriptionPlan || '').toLowerCase() === 'pro_yearly' ? 'Yearly' : 'Monthly'}</span>
             </div>
           ) : (
             <div className="flex items-center space-x-1 font-mono text-[9px] text-emerald-500 font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              <span>Offline Database Synced</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              <span>Local Storage (On-Device)</span>
             </div>
           )}
         </div>
@@ -973,6 +1282,7 @@ export default function App() {
                 </div>
                 <button
                   onClick={() => setSidebarOpen(false)}
+                  aria-label="Close navigation menu"
                   className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
                 >
                   <X className="w-5 h-5" />
@@ -1020,7 +1330,9 @@ export default function App() {
                     {profile.currency}
                   </span>
                 </div>
-                <span className="text-[9.5px] text-slate-500 block">Owner: {profile.ownerName}</span>
+                <span className="text-[9.5px] text-slate-500 block">
+                  {profile.ownerName ? `Owner: ${profile.ownerName}` : 'Local Workspace'}
+                </span>
               </div>
             </motion.aside>
           </div>
@@ -1314,21 +1626,27 @@ export default function App() {
                         <span className="font-mono">⌘K / Esc</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {['Software', 'Client Payment', 'Hosting', 'Design Services'].map((suggestion) => (
-                          <button
-                            key={suggestion}
-                            type="button"
-                            onClick={() => {
-                              setGlobalSearchQuery(suggestion);
-                              addRecentSearch(suggestion);
-                              setIsSearchOpen(true);
-                              searchInputRef.current?.focus();
-                            }}
-                            className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 text-[10.5px] text-slate-600 dark:text-slate-300 transition-colors pointer-events-auto"
-                          >
-                            {suggestion}
-                          </button>
-                        ))}
+                        {searchSuggestions.length > 0 ? (
+                          searchSuggestions.map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              type="button"
+                              onClick={() => {
+                                setGlobalSearchQuery(suggestion);
+                                addRecentSearch(suggestion);
+                                setIsSearchOpen(true);
+                                searchInputRef.current?.focus();
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 text-[10.5px] text-slate-600 dark:text-slate-300 transition-colors pointer-events-auto"
+                            >
+                              {suggestion}
+                            </button>
+                          ))
+                        ) : (
+                          <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                            Add categories or clients to see quick suggestions.
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1337,15 +1655,15 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center space-x-4 shrink-0">
+          <div className="flex items-center space-x-2 lg:space-x-3 shrink-0">
             {/* Local Storage Indicator */}
-            <div className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60" title="Financial records are stored locally on your device in IndexedDB. Export regular backups for safekeeping.">
+            <div className="hidden xl:flex items-center space-x-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60 whitespace-nowrap" title="Financial records are stored locally on your device in IndexedDB. Export regular backups for safekeeping.">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-              <span>Local Storage (IndexedDB)</span>
+              <span>Local Storage</span>
             </div>
 
             {/* Clock */}
-            <div className="hidden xl:flex items-center space-x-1.5 text-xs font-mono text-slate-400 dark:text-slate-500">
+            <div className="hidden 2xl:flex items-center space-x-1.5 text-xs font-mono text-slate-400 dark:text-slate-500 whitespace-nowrap">
               <Clock className="w-3.5 h-3.5" />
               <span>
                 {systemTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1355,54 +1673,56 @@ export default function App() {
             {/* Quick Actions */}
             <button
               onClick={() => handleQuickAdd('income')}
-              className="hidden sm:flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors"
+              className="hidden sm:flex items-center space-x-1 px-2.5 lg:px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>Income</span>
             </button>
 
             <button
               onClick={() => handleQuickAdd('expense')}
-              className="hidden sm:flex items-center space-x-1 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors"
+              className="hidden sm:flex items-center space-x-1 px-2.5 lg:px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>Expense</span>
             </button>
 
             <button
               onClick={() => setInvoiceModalOpen(true)}
-              className="hidden lg:flex items-center space-x-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors"
+              className="hidden lg:flex items-center space-x-1 px-2.5 lg:px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold pointer-events-auto shadow-sm transition-colors whitespace-nowrap"
             >
-              <FileText className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5 shrink-0" />
               <span>Invoices</span>
             </button>
 
-            {/* Lock Workspace Header Button */}
+            {/* Lock Workspace Header Button (Pro App Lock feature) */}
             <button
               onClick={handleLockApp}
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-xs font-semibold transition-colors pointer-events-auto cursor-pointer"
-              title="Lock workspace with 6-digit PIN"
+              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 text-xs font-semibold transition-colors pointer-events-auto cursor-pointer whitespace-nowrap"
+              title={isPremium ? 'Lock workspace with 6-digit PIN' : 'App Lock (Pro feature)'}
+              aria-label={isPremium ? 'Lock workspace' : 'App Lock (Pro feature)'}
             >
-              <Lock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-              <span className="hidden sm:inline">Lock</span>
+              <Lock className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+              <span className="hidden md:inline">Lock</span>
             </button>
 
             {/* User Profile dropdown */}
             <div className="relative">
               <button
                 onClick={() => setProfileMenuOpen(!profileMenuOpen)}
-                className="flex items-center space-x-2.5 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors pointer-events-auto text-left"
+                className="flex items-center space-x-2 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors pointer-events-auto text-left"
+                aria-label="Open workspace menu"
               >
-                <div className="text-right hidden sm:block">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block leading-tight">
+                <div className="text-right hidden sm:block max-w-[140px]">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block leading-tight truncate">
                     {profile.businessName}
                   </span>
-                  <span className="text-[9px] text-slate-400 block font-mono">
-                    {profile.ownerName.split(' ')[0]} {isPremium && '★'}
+                  <span className="text-[9px] text-slate-400 block font-mono truncate">
+                    {profile.ownerName ? profile.ownerName.split(' ')[0] : 'Workspace'} {isPremium && '★'}
                   </span>
                 </div>
-                <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center font-bold text-xs text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700">
-                  {profile.ownerName.charAt(0).toUpperCase()}
+                <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center font-bold text-xs text-blue-600 dark:text-blue-400 border border-slate-200 dark:border-slate-700 shrink-0">
+                  {(profile.ownerName || profile.businessName || 'B').charAt(0).toUpperCase()}
                 </div>
               </button>
 
@@ -1410,13 +1730,13 @@ export default function App() {
                 <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl py-2 z-50 animate-fadeIn">
                   <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800">
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{profile.businessName}</p>
-                    <p className="text-[10px] text-slate-500 truncate">{profile.ownerName}</p>
+                    {profile.ownerName && <p className="text-[10px] text-slate-500 truncate">{profile.ownerName}</p>}
                     <span className={`inline-block mt-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
                       isPremium 
                         ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30' 
                         : 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800'
                     }`}>
-                      {isPremium ? (profile.subscriptionPlan === 'pro_yearly' ? 'Pro Yearly' : 'Pro Monthly') : 'Free Plan'}
+                      {isPremium ? ((profile.subscriptionPlan || '').toLowerCase() === 'pro_yearly' ? 'Pro Yearly' : 'Pro Monthly') : 'Free Plan'}
                     </span>
                   </div>
                   {[
@@ -1456,7 +1776,7 @@ export default function App() {
                       className="w-full text-left px-4 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 pointer-events-auto transition-colors flex items-center space-x-2"
                     >
                       <Lock className="w-3.5 h-3.5 text-rose-500" />
-                      <span>Lock Workspace</span>
+                      <span>{isPremium ? 'Lock Workspace' : 'App Lock (Pro)'}</span>
                     </button>
                   </div>
                 </div>
@@ -1467,7 +1787,25 @@ export default function App() {
 
         {/* Viewport Router Body */}
         <main className="flex-1 p-4 md:p-8 overflow-y-auto max-w-7xl w-full mx-auto relative">
-          
+
+          {/* Local Storage Persistence Warning Banner */}
+          {storageWarning && (
+            <div className="mb-4 p-4 rounded-2xl border bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 text-xs font-medium shadow-sm">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{storageWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStorageWarning(null)}
+                aria-label="Dismiss storage warning"
+                className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-amber-700 dark:text-amber-300 transition-colors pointer-events-auto shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* Real-time Billing Notification Banner */}
           {billingNotification && (
             <div className={`mb-6 p-4 rounded-2xl border flex items-center justify-between text-xs font-medium shadow-sm transition-all ${
@@ -1486,6 +1824,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setBillingNotification(null)}
+                aria-label="Dismiss billing notification"
                 className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors pointer-events-auto"
               >
                 <X className="w-4 h-4" />
@@ -1535,6 +1874,12 @@ export default function App() {
                   categories={categories}
                   profile={profile}
                   clients={clients}
+                  autoOpenForm={autoOpenFormType === 'expense'}
+                  initialClient={autoOpenFormType === 'expense' ? autoOpenClient : null}
+                  onAutoOpenHandled={() => {
+                    setAutoOpenFormType('none');
+                    setAutoOpenClient(null);
+                  }}
                   onAddTransaction={handleAddTransaction}
                   onEditTransaction={handleEditTransaction}
                   onDeleteTransaction={handleDeleteTransaction}
@@ -1552,6 +1897,12 @@ export default function App() {
                   categories={categories}
                   profile={profile}
                   clients={clients}
+                  autoOpenForm={autoOpenFormType === 'income'}
+                  initialClient={autoOpenFormType === 'income' ? autoOpenClient : null}
+                  onAutoOpenHandled={() => {
+                    setAutoOpenFormType('none');
+                    setAutoOpenClient(null);
+                  }}
                   onAddTransaction={handleAddTransaction}
                   onEditTransaction={handleEditTransaction}
                   onDeleteTransaction={handleDeleteTransaction}
@@ -1573,13 +1924,15 @@ export default function App() {
                   onUnarchiveClient={handleUnarchiveClient}
                   isPremium={isPremium}
                   onUpgradeTrigger={handleUpgradeTrigger}
-                  onNavigateToIncomeWithClient={(_clientId, clientName) => {
-                    setActiveTab('income');
+                  onNavigateToIncomeWithClient={(clientId, clientName) => {
+                    setAutoOpenClient({ id: clientId, name: clientName });
                     setAutoOpenFormType('income');
+                    setActiveTab('income');
                   }}
-                  onNavigateToExpenseWithClient={(_clientId, clientName) => {
-                    setActiveTab('expenses');
+                  onNavigateToExpenseWithClient={(clientId, clientName) => {
+                    setAutoOpenClient({ id: clientId, name: clientName });
                     setAutoOpenFormType('expense');
+                    setActiveTab('expenses');
                   }}
                   onOpenInvoiceWithClient={(client) => {
                     setInvoiceInitialClient(client);
@@ -1625,11 +1978,12 @@ export default function App() {
                   profile={profile}
                   recurringBills={recurringBills}
                   clients={clients}
+                  invoices={invoices}
                   onRestoreData={handleRestoreData}
                   onImportTransactions={handleImportTransactions}
-                  onResetToDemo={handleResetToDemo}
+                  onResetToDemo={import.meta.env.DEV ? handleResetToDemo : undefined}
                   onClearAll={handleClearAll}
-                  onResetApplication={handleResetApplication}
+                  onResetApplication={() => handleResetApplication(false)}
                   isPremium={isPremium}
                   onUpgradeTrigger={handleUpgradeTrigger}
                 />
@@ -1659,7 +2013,7 @@ export default function App() {
                 <SubscriptionView
                   profile={profile}
                   transactionsCount={transactions.length}
-                  clientsCount={clients.length}
+                  clientsCount={clients.filter((c) => !c.isArchived).length}
                   invoicesCount={invoiceCount}
                   recurringBillsCount={recurringBills.length}
                   onUpdateProfile={handleUpdateProfile}
@@ -1727,9 +2081,7 @@ export default function App() {
         categories={categories}
         profile={profile}
         existingTransactions={transactions}
-        onCommitTransactions={(newTxs) => {
-          newTxs.forEach((tx) => handleAddTransaction(tx));
-        }}
+        onCommitTransactions={(newTxs) => handleAddTransactions(newTxs)}
       />
 
       {/* Recurring Bills Modal */}
@@ -1757,6 +2109,7 @@ export default function App() {
         clients={clients}
         initialSelectedClient={invoiceInitialClient}
         onSaveClient={handleSaveClient}
+        onSaveInvoice={handleSaveInvoice}
         onRecordIncome={(tx) => handleAddTransaction(tx)}
         isPremium={isPremium}
         invoiceCount={invoiceCount}

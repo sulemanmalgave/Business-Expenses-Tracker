@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   FileSpreadsheet,
@@ -73,7 +73,14 @@ export const StatementsView: React.FC<StatementsViewProps> = ({
   }, [transactions]);
 
   // Account Statement State
-  const [selectedAccount, setSelectedAccount] = useState<string>('Operating Account');
+  const [selectedAccount, setSelectedAccount] = useState<string>('All Accounts');
+
+  useEffect(() => {
+    if (selectedAccount !== 'All Accounts' && availableAccounts.length > 0 && !availableAccounts.includes(selectedAccount)) {
+      setSelectedAccount(availableAccounts[0] || 'All Accounts');
+    }
+  }, [availableAccounts, selectedAccount]);
+
   const [accountPeriodPreset, setAccountPeriodPreset] = useState<
     'this_month' | 'last_month' | 'financial_year' | 'last_financial_year' | 'custom'
   >('this_month');
@@ -107,9 +114,9 @@ export const StatementsView: React.FC<StatementsViewProps> = ({
 
   // Synchronize Preset Range for Account Statement
   const handleAccountPeriodChange = (preset: typeof accountPeriodPreset) => {
-    if (preset === 'custom' && !isPremium) {
+    if ((preset === 'custom' || preset === 'financial_year' || preset === 'last_financial_year') && !isPremium) {
       onUpgradeTrigger?.(
-        'Custom date range statements are a Pro feature. Upgrade to Pro for custom date intervals and bank-grade PDF exports.'
+        'Custom date range and full financial-year statements are a Pro feature. CSV export remains free forever.'
       );
       return;
     }
@@ -1039,7 +1046,7 @@ export const StatementsView: React.FC<StatementsViewProps> = ({
                   <p className="text-xs text-slate-400 py-4 text-center">No expenses recorded for this period.</p>
                 ) : (
                   <div className="space-y-2.5 text-xs">
-                    {ieStatement.expenseCategories.slice(0, 5).map((cat) => (
+                    {ieStatement.expenseCategories.map((cat) => (
                       <div key={cat.category} className="space-y-1">
                         <div className="flex justify-between items-center text-[11px]">
                           <span className="font-semibold text-slate-700 dark:text-slate-300">{cat.category} ({cat.count})</span>
@@ -1064,7 +1071,7 @@ export const StatementsView: React.FC<StatementsViewProps> = ({
                   <p className="text-xs text-slate-400 py-4 text-center">No income recorded for this period.</p>
                 ) : (
                   <div className="space-y-2.5 text-xs">
-                    {ieStatement.incomeCategories.slice(0, 5).map((cat) => (
+                    {ieStatement.incomeCategories.map((cat) => (
                       <div key={cat.category} className="space-y-1">
                         <div className="flex justify-between items-center text-[11px]">
                           <span className="font-semibold text-slate-700 dark:text-slate-300">{cat.category} ({cat.count})</span>

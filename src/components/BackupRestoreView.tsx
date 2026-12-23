@@ -15,9 +15,11 @@ import {
   ShieldCheck,
   X
 } from 'lucide-react';
-import { Transaction, Category, UserProfile, RecurringBill, Client } from '../types';
+import { Transaction, Category, UserProfile, RecurringBill, Client, InvoiceRecord } from '../types';
 import { parseCSVData, formatCurrency } from '../utils/financeUtils';
 import { validateTransaction } from '../utils/financeCalculations';
+import { FREE_LIMITS } from '../utils/subscriptionService';
+import { getAllReceiptImages, persistReceiptImage, saveSafetySnapshot } from '../utils/indexedDbStorage';
 
 interface BackupRestoreViewProps {
   transactions: Transaction[];
@@ -25,15 +27,17 @@ interface BackupRestoreViewProps {
   profile: UserProfile;
   recurringBills?: RecurringBill[];
   clients?: Client[];
+  invoices?: InvoiceRecord[];
   onRestoreData: (
     restoredTransactions: Transaction[], 
     restoredCategories?: Category[], 
     restoredProfile?: UserProfile,
     restoredBills?: RecurringBill[],
-    restoredClients?: Client[]
+    restoredClients?: Client[],
+    restoredInvoices?: InvoiceRecord[]
   ) => void;
   onImportTransactions: (imported: Omit<Transaction, 'id'>[]) => void;
-  onResetToDemo: () => void;
+  onResetToDemo?: () => void;
   onClearAll: () => void;
   onResetApplication?: () => void;
   isPremium?: boolean;
@@ -49,7 +53,12 @@ interface BackupFilePayload {
   profile: UserProfile;
   recurringBills?: RecurringBill[];
   clients?: Client[];
+  invoices?: InvoiceRecord[];
+  receipts?: Record<string, string>;
 }
+
+const MAX_JSON_BACKUP_BYTES = 25 * 1024 * 1024;
+const MAX_CSV_IMPORT_BYTES = 10 * 1024 * 1024;
 
 export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   transactions,
@@ -57,13 +66,15 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   profile,
   recurringBills = [],
   clients = [],
+  invoices = [],
   onRestoreData,
   onImportTransactions,
   onResetToDemo,
   onClearAll,
   onResetApplication,
+  isPremium = false,
+  onUpgradeTrigger,
 }) => {
-  const [dragActiveJson, setDragActiveJson] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' | null }>({
     text: '',
     type: null,
@@ -74,6 +85,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     payload: BackupFilePayload;
     duplicateCount: number;
     newCount: number;
+    skippedInvalidCount: number;
   } | null>(null);
 
   // CSV Import Preview State
@@ -88,14 +100,15 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     setStatusMessage({ text, type });
     setTimeout(() => {
       setStatusMessage({ text: '', type: null });
-    }, 5000);
+    }, 6000);
   };
 
-  // Compile and Export Full Versioned JSON Backup
-  const handleExportBackupJson = () => {
+  // Compile and Export Full Versioned JSON Backup via Blob (handles arbitrarily large workspaces)
+  const handleExportBackupJson = async () => {
     try {
+      const receipts = await getAllReceiptImages();
       const backupPayload: BackupFilePayload = {
-        version: 2,
+        version: 3,
         app: 'business_expense_tracker',
         timestamp: new Date().toISOString(),
         transactions,
@@ -103,152 +116,221 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
         profile,
         recurringBills,
         clients,
+        invoices,
+        receipts,
       };
 
       const dateTag = new Date().toISOString().split('T')[0];
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupPayload, null, 2));
+      const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
+      downloadAnchor.setAttribute('href', url);
       downloadAnchor.setAttribute('download', `business_expense_tracker_backup_${dateTag}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       document.body.removeChild(downloadAnchor);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       localStorage.setItem('finance_app_last_backup', new Date().toISOString());
-      triggerMsg(`Database backup (${transactions.length} records) exported safely.`, 'success');
-    } catch (err) {
+      triggerMsg(
+        `Database backup exported (${transactions.length} transactions, ${clients.length} clients, ${invoices.length} invoices, ${Object.keys(receipts).length} receipt files).`,
+        'success'
+      );
+    } catch {
       triggerMsg('Failed to compile local database backup file.', 'error');
     }
   };
 
   // Validate and parse incoming JSON file
   const handleInspectJsonFile = (file: File) => {
+    if (file.size > MAX_JSON_BACKUP_BYTES) {
+      triggerMsg('Backup file exceeds the 25 MB limit.', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
         const text = e.target?.result as string;
         const parsed = JSON.parse(text);
 
-        // Validation of file structure
-        if (!parsed || (typeof parsed !== 'object')) {
-          triggerMsg('Invalid backup file: Not a valid JSON document.', 'error');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          triggerMsg('Invalid backup file: Not a valid JSON backup object.', 'error');
           return;
         }
 
         const rawTxs: any[] = Array.isArray(parsed.transactions) ? parsed.transactions : [];
         const rawCats: any[] = Array.isArray(parsed.categories) ? parsed.categories : [];
-        const rawClients: Client[] = Array.isArray(parsed.clients) ? parsed.clients : [];
+        const rawClients: any[] = Array.isArray(parsed.clients) ? parsed.clients : [];
+        const rawBills: any[] = Array.isArray(parsed.recurringBills) ? parsed.recurringBills : [];
+        const rawInvoices: any[] = Array.isArray(parsed.invoices) ? parsed.invoices : [];
+        const rawReceipts: Record<string, string> =
+          parsed.receipts && typeof parsed.receipts === 'object' && !Array.isArray(parsed.receipts)
+            ? parsed.receipts
+            : {};
 
-        // Check for required transaction fields
+        let skippedInvalidCount = 0;
         const validTxs: Transaction[] = [];
         for (const t of rawTxs) {
-          if (t && typeof t === 'object' && t.id && t.type && typeof t.amount === 'number' && t.date) {
+          if (t && typeof t === 'object' && t.id && (t.type === 'income' || t.type === 'expense') && typeof t.amount === 'number' && isFinite(t.amount) && t.date) {
             validTxs.push({
               id: String(t.id),
-              type: t.type === 'income' ? 'income' : 'expense',
+              businessId: t.businessId ? String(t.businessId) : undefined,
+              type: t.type,
               amount: Math.abs(t.amount),
               currency: t.currency || profile.currency,
-              exchangeRate: typeof t.exchangeRate === 'number' ? t.exchangeRate : 1.0,
+              exchangeRate: typeof t.exchangeRate === 'number' && isFinite(t.exchangeRate) && t.exchangeRate > 0 ? t.exchangeRate : 1.0,
               category: t.category || (t.type === 'income' ? 'Client Services' : 'Other Expenses'),
-              date: t.date,
-              description: t.description || 'Restored Record',
+              date: String(t.date),
+              description: t.description ? String(t.description) : 'Restored Record',
               paymentMethod: t.paymentMethod,
               account: t.account,
+              isTransfer: Boolean(t.isTransfer),
+              transferToAccount: t.transferToAccount,
+              isInvoice: Boolean(t.isInvoice),
+              invoiceNumber: t.invoiceNumber,
               clientId: t.clientId,
               clientName: t.clientName,
               project: t.project,
               notes: t.notes,
               receipt: t.receipt,
+              receiptRef: t.receiptRef,
               receiptName: t.receiptName,
-              isRecurring: !!t.isRecurring,
+              isRecurring: Boolean(t.isRecurring),
               recurrencePeriod: t.recurrencePeriod || 'none',
               createdAt: t.createdAt,
               updatedAt: t.updatedAt,
             });
+          } else {
+            skippedInvalidCount++;
           }
         }
 
-        // Count potential duplicates against active ledger
+        const validCats: Category[] = rawCats.filter(
+          (c): c is Category =>
+            Boolean(c && typeof c === 'object' && c.id && c.name && (c.type === 'income' || c.type === 'expense'))
+        );
+
+        const validClients: Client[] = rawClients.filter(
+          (cl): cl is Client => Boolean(cl && typeof cl === 'object' && cl.id && cl.name)
+        );
+
+        const validBills: RecurringBill[] = rawBills.filter(
+          (b): b is RecurringBill =>
+            Boolean(
+              b &&
+                typeof b === 'object' &&
+                b.id &&
+                (b.type === 'income' || b.type === 'expense') &&
+                typeof b.amount === 'number' &&
+                isFinite(b.amount) &&
+                b.nextDueDate
+            )
+        );
+
+        const validInvoices: InvoiceRecord[] = rawInvoices.filter(
+          (inv): inv is InvoiceRecord =>
+            Boolean(inv && typeof inv === 'object' && inv.id && inv.documentNumber && Array.isArray(inv.items))
+        );
+
         const existingIds = new Set(transactions.map((t) => t.id));
         let duplicateCount = 0;
         let newCount = 0;
-
         for (const t of validTxs) {
-          if (existingIds.has(t.id)) {
-            duplicateCount++;
-          } else {
-            newCount++;
-          }
+          if (existingIds.has(t.id)) duplicateCount++;
+          else newCount++;
         }
 
         const payload: BackupFilePayload = {
-          version: parsed.version || 1,
+          version: Number(parsed.version) || 1,
           app: parsed.app || 'business_expense_tracker',
           timestamp: parsed.timestamp || new Date().toISOString(),
           transactions: validTxs,
-          categories: rawCats,
-          profile: parsed.profile || profile,
-          recurringBills: Array.isArray(parsed.recurringBills) ? parsed.recurringBills : [],
-          clients: rawClients,
+          categories: validCats,
+          profile: parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : profile,
+          recurringBills: validBills,
+          clients: validClients,
+          invoices: validInvoices,
+          receipts: rawReceipts,
         };
 
         setPendingRestore({
           payload,
           duplicateCount,
           newCount,
+          skippedInvalidCount,
         });
-      } catch (err) {
+      } catch {
         triggerMsg('Could not parse backup file. Please ensure it is a valid JSON backup.', 'error');
+      } finally {
+        if (fileInputJsonRef.current) fileInputJsonRef.current.value = '';
       }
     };
     reader.readAsText(file);
   };
 
-  // Perform Destructive Replace Restore with automatic pre-restore safety snapshot
-  const executeReplaceRestore = () => {
+  const restoreReceiptsMap = async (receipts?: Record<string, string>) => {
+    if (!receipts) return;
+    const entries = Object.entries(receipts);
+    for (const [id, data] of entries) {
+      if (id && typeof data === 'string' && data.startsWith('data:')) {
+        await persistReceiptImage(id, data);
+      }
+    }
+  };
+
+  // Perform Replace Restore with automatic IndexedDB pre-restore safety snapshot
+  const executeReplaceRestore = async () => {
     if (!pendingRestore) return;
 
-    // 1. Create safety recovery copy first!
-    try {
-      const emergencySnapshot = {
-        timestamp: new Date().toISOString(),
-        transactions,
-        categories,
-        profile,
-        clients,
-      };
-      localStorage.setItem('finance_app_pre_restore_safety_snapshot', JSON.stringify(emergencySnapshot));
-    } catch (_) {}
+    await saveSafetySnapshot({
+      timestamp: new Date().toISOString(),
+      transactions,
+      categories,
+      profile,
+      recurringBills,
+      clients,
+      invoices,
+    });
 
-    // 2. Restore data
+    await restoreReceiptsMap(pendingRestore.payload.receipts);
+
     onRestoreData(
       pendingRestore.payload.transactions,
       pendingRestore.payload.categories,
       pendingRestore.payload.profile,
       pendingRestore.payload.recurringBills,
-      pendingRestore.payload.clients
+      pendingRestore.payload.clients,
+      pendingRestore.payload.invoices
     );
 
     triggerMsg(
-      `Restored ${pendingRestore.payload.transactions.length} transactions, categories, and clients. Pre-restore safety snapshot saved.`,
+      `Restored ${pendingRestore.payload.transactions.length} transactions, ${pendingRestore.payload.clients?.length || 0} clients, and ${pendingRestore.payload.invoices?.length || 0} invoices. Pre-restore safety snapshot saved to IndexedDB.`,
       'success'
     );
     setPendingRestore(null);
   };
 
-  // Perform Non-Destructive Merge Restore
-  const executeMergeRestore = () => {
+  // Perform Non-Destructive Merge Restore (merges ALL collections by stable ID)
+  const executeMergeRestore = async () => {
     if (!pendingRestore) return;
+
+    await saveSafetySnapshot({
+      timestamp: new Date().toISOString(),
+      transactions,
+      categories,
+      profile,
+      recurringBills,
+      clients,
+      invoices,
+    });
 
     const existingIds = new Set(transactions.map((t) => t.id));
     const mergedTxs = [...transactions];
-
     for (const t of pendingRestore.payload.transactions) {
       if (!existingIds.has(t.id)) {
         mergedTxs.push(t);
       }
     }
 
-    // Merge categories
     const existingCatNames = new Set(categories.map((c) => `${c.name}_${c.type}`.toLowerCase()));
     const mergedCats = [...categories];
     for (const c of pendingRestore.payload.categories) {
@@ -258,25 +340,44 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
       }
     }
 
-    // Merge clients
     const existingClientIds = new Set(clients.map((cl) => cl.id));
     const existingClientNames = new Set(clients.map((cl) => cl.name.trim().toLowerCase()));
     const mergedClients = [...clients];
-    if (pendingRestore.payload.clients) {
-      for (const cl of pendingRestore.payload.clients) {
-        if (!existingClientIds.has(cl.id) && !existingClientNames.has(cl.name.trim().toLowerCase())) {
-          mergedClients.push(cl);
-        }
+    for (const cl of pendingRestore.payload.clients || []) {
+      if (!existingClientIds.has(cl.id) && !existingClientNames.has(cl.name.trim().toLowerCase())) {
+        mergedClients.push(cl);
       }
     }
 
-    onRestoreData(mergedTxs, mergedCats, undefined, pendingRestore.payload.recurringBills, mergedClients);
-    triggerMsg(`Merged ${pendingRestore.newCount} new transactions into active ledger.`, 'success');
+    const existingBillIds = new Set(recurringBills.map((b) => b.id));
+    const mergedBills = [...recurringBills];
+    for (const b of pendingRestore.payload.recurringBills || []) {
+      if (!existingBillIds.has(b.id)) {
+        mergedBills.push(b);
+      }
+    }
+
+    const existingInvoiceIds = new Set(invoices.map((inv) => inv.id));
+    const mergedInvoices = [...invoices];
+    for (const inv of pendingRestore.payload.invoices || []) {
+      if (!existingInvoiceIds.has(inv.id)) {
+        mergedInvoices.push(inv);
+      }
+    }
+
+    await restoreReceiptsMap(pendingRestore.payload.receipts);
+
+    onRestoreData(mergedTxs, mergedCats, undefined, mergedBills, mergedClients, mergedInvoices);
+    triggerMsg(`Merged ${pendingRestore.newCount} new transactions into active ledger (existing records preserved).`, 'success');
     setPendingRestore(null);
   };
 
   // CSV File Handler
   const handleInspectCsvFile = (file: File) => {
+    if (file.size > MAX_CSV_IMPORT_BYTES) {
+      triggerMsg('CSV file exceeds the 10 MB limit.', 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
@@ -284,26 +385,38 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
         const parsedRaw = parseCSVData(text);
 
         if (parsedRaw.length === 0) {
-          triggerMsg('CSV file is empty or formatted incorrectly. Please check column headers.', 'error');
+          triggerMsg('CSV file is empty or missing required "Amount" column.', 'error');
           return;
         }
 
+        const existingKeys = new Set(
+          transactions.map((t) => `${t.date}|${t.type}|${t.amount}|${t.description.trim().toLowerCase()}`)
+        );
         const errors: string[] = [];
         const validatedRows: Partial<Transaction>[] = [];
 
         parsedRaw.forEach((row, idx) => {
-          const rowNum = idx + 2; // account for 1-indexed and header
-          if (!row.amount || isNaN(row.amount) || row.amount <= 0) {
-            errors.push(`Row ${rowNum}: Invalid or missing amount (${row.amount})`);
-          } else {
-            validatedRows.push(row);
+          const rowNum = idx + 2;
+          const v = validateTransaction(row);
+          if (!v.isValid) {
+            errors.push(`Row ${rowNum}: ${v.errors.join(' ')}`);
+            return;
           }
+          const dupKey = `${row.date}|${row.type}|${row.amount}|${(row.description || '').trim().toLowerCase()}`;
+          if (existingKeys.has(dupKey)) {
+            errors.push(`Row ${rowNum}: Skipped potential duplicate (${row.date} ${row.description}).`);
+            return;
+          }
+          existingKeys.add(dupKey);
+          validatedRows.push(row);
         });
 
         setCsvValidationErrors(errors);
         setPendingCsvRows(validatedRows);
-      } catch (err) {
+      } catch {
         triggerMsg('Error reading CSV file. Confirm valid comma-separated values.', 'error');
+      } finally {
+        if (fileInputCsvRef.current) fileInputCsvRef.current.value = '';
       }
     };
     reader.readAsText(file);
@@ -312,16 +425,32 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   const executeCsvImport = () => {
     if (!pendingCsvRows || pendingCsvRows.length === 0) return;
 
+    if (!isPremium && transactions.length + pendingCsvRows.length > FREE_LIMITS.transactions) {
+      setPendingCsvRows(null);
+      onUpgradeTrigger?.(
+        `Importing ${pendingCsvRows.length} rows would exceed the Free plan limit of ${FREE_LIMITS.transactions} transactions (currently ${transactions.length}). Upgrade to Pro for unlimited imports.`
+      );
+      return;
+    }
+
     const validImports: Omit<Transaction, 'id'>[] = pendingCsvRows.map((t) => ({
       type: t.type === 'income' ? 'income' : 'expense',
       amount: t.amount || 0,
-      currency: profile.currency,
-      exchangeRate: 1.0,
+      currency: t.currency || profile.currency,
+      exchangeRate: typeof t.exchangeRate === 'number' && t.exchangeRate > 0 ? t.exchangeRate : 1.0,
       category: t.category || (t.type === 'income' ? 'Client Services' : 'Other Expenses'),
       date: t.date || new Date().toISOString().split('T')[0],
       description: t.description || 'Imported Transaction',
-      isRecurring: false,
-      recurrencePeriod: 'none',
+      project: t.project,
+      clientName: t.clientName,
+      account: t.account || 'Operating Account',
+      paymentMethod: t.paymentMethod,
+      isTransfer: Boolean(t.isTransfer),
+      transferToAccount: t.transferToAccount,
+      invoiceNumber: t.invoiceNumber,
+      isRecurring: Boolean(t.isRecurring),
+      recurrencePeriod: t.recurrencePeriod || 'none',
+      notes: t.notes,
       createdAt: new Date().toISOString(),
     }));
 
@@ -504,6 +633,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                     </span>
                   </div>
                 )}
+                {pendingRestore.skippedInvalidCount > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Skipped Invalid Entries:</span>
+                    <span className="font-mono font-bold text-rose-500">
+                      {pendingRestore.skippedInvalidCount}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -636,14 +773,16 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setMaintenanceAction('demo')}
-            className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-colors pointer-events-auto"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-blue-500" />
-            <span>Load Realistic Starter Sample Data</span>
-          </button>
+          {import.meta.env.DEV && onResetToDemo && (
+            <button
+              type="button"
+              onClick={() => setMaintenanceAction('demo')}
+              className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-colors pointer-events-auto"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-blue-500" />
+              <span>Load Sample Data (Dev Only)</span>
+            </button>
+          )}
 
           <button
             type="button"

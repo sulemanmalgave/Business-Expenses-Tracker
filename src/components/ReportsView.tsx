@@ -573,7 +573,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     t.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-200'
                   }`}>
                     {t.type === 'income' ? '+' : '-'}
-                    {formatCurrency(t.amount, profile.currency, profile.numberFormatPreference)}
+                    {formatCurrency(t.amount, t.currency || profile.currency, profile.numberFormatPreference)}
                   </td>
                 </tr>
               ))}

@@ -29,7 +29,7 @@ export const TermsOfServiceView: React.FC<TermsOfServiceViewProps> = ({ onBack }
             <h1 className="text-2xl font-black text-slate-900 dark:text-white leading-tight">Terms of Service</h1>
           </div>
         </div>
-        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">Last Updated November 19, 2026 • Version 1.2.0</p>
+        <p className="text-xs text-slate-400 dark:text-slate-500 font-mono">Last Updated December 23, 2026 • Version 1.2.0</p>
       </header>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 md:p-8 space-y-6 shadow-sm">
@@ -52,11 +52,11 @@ export const TermsOfServiceView: React.FC<TermsOfServiceViewProps> = ({ onBack }
             The Free Starter Plan includes core income and expense tracking for up to <strong>50 transactions</strong>, <strong>5 client profiles</strong>, <strong>3 invoices</strong>, and <strong>1 recurring bill</strong>, along with always-free CSV export and JSON backup/restore.
           </p>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Optional <strong>Pro Monthly</strong> and <strong>Pro Yearly</strong> recurring subscriptions unlock unlimited records, advanced analytics, printable PDF statements, receipt attachments, and multiple business workspaces. Subscriptions in India are billed in INR via{' '}
+            Optional <strong>Pro Monthly</strong> and <strong>Pro Yearly</strong> recurring subscriptions unlock unlimited records, 6-digit PIN App Lock, advanced analytics, printable PDF statements, receipt attachments, batch receipt parsing, and multiple business workspaces. Subscriptions in India are billed in INR via{' '}
             <a href="https://razorpay.com/privacy-policy/" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">Razorpay</a>{' '}
             (₹199/month or ₹1,999/year). Subscriptions outside India are billed in USD via{' '}
             <a href="https://www.paypal.com/in/legalhub/paypal/privacy-full" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">PayPal</a>{' '}
-            ($2.99/month or $29.99/year). Subscriptions renew automatically until cancelled through the Subscription page or directly with the payment provider. Resetting or uninstalling the app on your device does not cancel an active subscription.
+            ($2.99/month or $29.99/year). Subscriptions renew automatically until cancelled through the Subscription page or directly with the payment provider. Expiry never locks you out of existing records or exports. Resetting or uninstalling the app on your device does not cancel an active subscription.
           </p>
         </section>
 

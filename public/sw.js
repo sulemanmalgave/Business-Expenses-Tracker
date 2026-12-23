@@ -1,10 +1,11 @@
 // Service Worker for Business Expense Tracker – Small Business PWA
-const CACHE_NAME = 'bet-cache-v5';
+const CACHE_NAME = 'bet-cache-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/privacy-policy',
   '/privacy-policy.html',
+  '/app-icon.png',
   '/favicon.png',
   '/icon-192.png',
   '/icon-512.png',
@@ -19,9 +20,8 @@ const STATIC_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Resilient caching: add items individually so one missing asset never fails SW installation
       await Promise.allSettled(
-        STATIC_ASSETS.map((url) => 
+        STATIC_ASSETS.map((url) =>
           cache.add(url).catch((err) => console.warn('[SW] Cache prefetch skipped for:', url, err))
         )
       );
@@ -37,6 +37,7 @@ self.addEventListener('activate', (event) => {
           if (key !== CACHE_NAME) {
             return caches.delete(key);
           }
+          return undefined;
         })
       );
     }).then(() => self.clients.claim())
@@ -49,7 +50,16 @@ self.addEventListener('fetch', (event) => {
   }
 
   const requestUrl = new URL(event.request.url);
+  if (requestUrl.origin !== self.location.origin) {
+    return;
+  }
+
   const normalizedPath = requestUrl.pathname.replace(/\/+$/, '');
+
+  // Always bypass backend API, billing, webhook, and health endpoints so live payment/subscription state is never cached.
+  if (normalizedPath.startsWith('/api')) {
+    return;
+  }
 
   // Never hijack standalone public Privacy Policy routes to the React SPA index.html
   if (
@@ -71,14 +81,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Handle SPA navigation: try network, fall back to cached index.html
-  if (event.request.mode === 'navigate') {
+  // Handle SPA navigation & HTML documents with network-first
+  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
           if (response && response.status === 200) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
           }
           return response;
         })
@@ -87,14 +97,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For static assets: cache-first with network revalidation
+  // For static assets: cache-first with background revalidation
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
-        // Revalidate in background
         fetch(event.request)
           .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
+            if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
               caches.open(CACHE_NAME).then((cache) => cache.put(event.request, networkResponse));
             }
           })
@@ -116,8 +125,9 @@ self.addEventListener('fetch', (event) => {
           if (event.request.destination === 'image') {
             return caches.match('/icon.svg');
           }
-          return caches.match('/index.html');
+          return Response.error();
         });
     })
   );
 });
+

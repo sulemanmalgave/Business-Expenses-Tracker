@@ -20,7 +20,7 @@ import {
   Hash,
   Sparkles
 } from 'lucide-react';
-import { UserProfile, Transaction, Client } from '../types';
+import { UserProfile, Transaction, Client, InvoiceRecord } from '../types';
 import { formatCurrency } from '../utils/financeUtils';
 import { roundMoney } from '../utils/financeCalculations';
 import { isSubscriptionActive, FREE_LIMITS } from '../utils/subscriptionService';
@@ -41,10 +41,13 @@ interface InvoiceModalProps {
   initialSelectedClient?: Client | null;
   onSaveClient?: (client: Client) => void;
   onRecordIncome?: (tx: Omit<Transaction, 'id'>) => void;
+  onSaveInvoice?: (inv: InvoiceRecord) => void;
   isPremium?: boolean;
   invoiceCount?: number;
   onUpgradeTrigger?: (reasonMessage?: string) => void;
 }
+
+const createInvoiceNumber = () => `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`;
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   isOpen,
@@ -54,15 +57,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   initialSelectedClient = null,
   onSaveClient,
   onRecordIncome,
+  onSaveInvoice,
   isPremium,
   invoiceCount = 0,
   onUpgradeTrigger,
 }) => {
   const [docType, setDocType] = useState<'Invoice' | 'Estimate'>('Invoice');
-  const [docNumber, setDocNumber] = useState(`INV-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 900) + 100)}`);
+  const [docNumber, setDocNumber] = useState(createInvoiceNumber);
   const [issueDate, setIssueDate] = useState(new Date().toISOString().split('T')[0]);
   
-  // Default due date: +15 days
   const defaultDueDate = () => {
     const d = new Date();
     d.setDate(d.getDate() + 15);
@@ -70,7 +73,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   };
   const [dueDate, setDueDate] = useState(defaultDueDate());
 
-  // Client Details
   const [selectedClientId, setSelectedClientId] = useState<string>('');
   const [clientName, setClientName] = useState('');
   const [clientCompany, setClientCompany] = useState('');
@@ -80,7 +82,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [clientGstin, setClientGstin] = useState('');
   const [clientUpdatedToast, setClientUpdatedToast] = useState(false);
 
-  // Sync initial client when passed from Client Profile drawer
   useEffect(() => {
     if (initialSelectedClient && isOpen) {
       setSelectedClientId(initialSelectedClient.id);
@@ -93,47 +94,38 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     }
   }, [initialSelectedClient, isOpen]);
 
-  // Items
+  // Start with a blank line item (no fabricated sample amounts/services)
   const [items, setItems] = useState<InvoiceLineItem[]>([
-    { id: 'item_1', description: 'Consulting & Development Services', quantity: 1, unitPrice: 15000 },
+    { id: 'item_1', description: '', quantity: 1, unitPrice: 0 },
   ]);
 
-  // Tax
-  const [taxRate, setTaxRate] = useState<number>(profile.taxRate || 18);
+  const [taxRate, setTaxRate] = useState<number>(profile.taxRate ?? 0);
   const [notes, setNotes] = useState('Payment is due within 15 days. Bank Transfer / UPI accepted.');
   const [isRecorded, setIsRecorded] = useState(false);
-  const isPro = isSubscriptionActive(profile);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
 
   if (!isOpen) return null;
 
-  // Add line item
   const handleAddItem = () => {
-    const newItem: InvoiceLineItem = {
-      id: `item_${Date.now()}`,
-      description: '',
-      quantity: 1,
-      unitPrice: 0,
-    };
-    setItems([...items, newItem]);
+    setItems([...items, { id: `item_${Date.now()}`, description: '', quantity: 1, unitPrice: 0 }]);
   };
 
   const handleUpdateItem = (id: string, updates: Partial<InvoiceLineItem>) => {
-    setItems(items.map(item => item.id === id ? { ...item, ...updates } : item));
+    setItems(items.map((item) => (item.id === id ? { ...item, ...updates } : item)));
   };
 
   const handleRemoveItem = (id: string) => {
     if (items.length <= 1) return;
-    setItems(items.filter(item => item.id !== id));
+    setItems(items.filter((item) => item.id !== id));
   };
 
-  // Calculations
   const subtotal = roundMoney(
-    items.reduce((sum, item) => sum + (Math.max(0, item.quantity) * Math.max(0, item.unitPrice)), 0)
+    items.reduce((sum, item) => sum + Math.max(0, item.quantity) * Math.max(0, item.unitPrice), 0)
   );
   const taxAmount = roundMoney(subtotal * (Math.max(0, taxRate) / 100));
   const totalAmount = roundMoney(subtotal + taxAmount);
 
-  // Print document
   const handlePrint = () => {
     window.print();
   };
@@ -179,19 +171,60 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     setTimeout(() => setClientUpdatedToast(false), 3000);
   };
 
-  // Save to ledger as income
   const handleRecordToLedger = () => {
-    if (!onRecordIncome || subtotal <= 0) return;
+    if (!onRecordIncome || isRecording || isRecorded) return;
+    setFormError(null);
+
+    if (!clientName.trim()) {
+      setFormError('Please enter or select a client name before recording.');
+      return;
+    }
+    const validItems = items.filter((it) => it.description.trim() && it.quantity > 0 && it.unitPrice > 0);
+    if (validItems.length === 0 || subtotal <= 0) {
+      setFormError('Add at least one line item with a description, positive quantity, and unit price.');
+      return;
+    }
 
     const effectiveIsPro = isPremium ?? isSubscriptionActive(profile);
     if (!effectiveIsPro && invoiceCount >= FREE_LIMITS.invoices) {
-      if (onUpgradeTrigger) {
-        onUpgradeTrigger(
-          `Free plan is limited to ${FREE_LIMITS.invoices} invoices. Upgrade to Pro for unlimited invoices, PDF exports, and custom business branding.`
-        );
-      }
+      onUpgradeTrigger?.(
+        `Free plan is limited to ${FREE_LIMITS.invoices} invoices. Upgrade to Pro for unlimited invoices.`
+      );
       return;
     }
+
+    setIsRecording(true);
+    const nowIso = new Date().toISOString();
+    const cleanDocNum = docNumber.trim() || createInvoiceNumber();
+
+    onSaveInvoice?.({
+      id: `inv_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      docType,
+      documentNumber: cleanDocNum,
+      issueDate,
+      dueDate,
+      clientId: selectedClientId || undefined,
+      clientName: clientName.trim(),
+      clientCompany: clientCompany.trim() || undefined,
+      clientEmail: clientEmail.trim() || undefined,
+      clientPhone: clientPhone.trim() || undefined,
+      clientAddress: clientAddress.trim() || undefined,
+      clientGstin: clientGstin.trim() || undefined,
+      items: validItems.map((it) => ({
+        description: it.description.trim(),
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+      })),
+      subtotal,
+      taxRate: Math.max(0, taxRate),
+      taxAmount,
+      totalAmount,
+      currency: profile.currency,
+      notes: notes.trim() || undefined,
+      status: 'issued',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
 
     onRecordIncome({
       type: 'income',
@@ -200,19 +233,23 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       exchangeRate: 1.0,
       category: 'Client Services',
       date: issueDate,
-      description: `${docType} #${docNumber}: ${clientName || 'Client'}`,
+      description: `${docType} #${cleanDocNum}: ${clientName.trim()}`,
+      isInvoice: true,
+      invoiceNumber: cleanDocNum,
       clientId: selectedClientId || undefined,
-      clientName: clientName.trim() || undefined,
-      project: clientName.trim() || undefined,
+      clientName: clientName.trim(),
+      project: clientName.trim(),
       account: 'Operating Account',
       paymentMethod: 'Bank Transfer',
-      notes: `${docType} #${docNumber} Snapshot:\nClient: ${clientName}${clientCompany ? ` (${clientCompany})` : ''}\nEmail: ${clientEmail || 'N/A'}\nPhone: ${clientPhone || 'N/A'}\nGSTIN: ${clientGstin || 'N/A'}\nAddress: ${clientAddress || 'N/A'}\nSubtotal: ${formatCurrency(subtotal, profile.currency)}\nTax: ${formatCurrency(taxAmount, profile.currency)}\nTotal: ${formatCurrency(totalAmount, profile.currency)}\nTerms: ${notes}`,
+      notes: `${docType} #${cleanDocNum} | Subtotal: ${formatCurrency(subtotal, profile.currency)} | Tax: ${formatCurrency(taxAmount, profile.currency)} | Total: ${formatCurrency(totalAmount, profile.currency)} | Terms: ${notes}`,
       isRecurring: false,
       recurrencePeriod: 'none',
-      createdAt: new Date().toISOString()
+      createdAt: nowIso,
     });
 
     setIsRecorded(true);
+    setIsRecording(false);
+    setDocNumber(createInvoiceNumber());
     setTimeout(() => {
       setIsRecorded(false);
     }, 4000);
@@ -356,8 +393,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {profile.businessName || 'Business Workspace'}
               </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">{profile.ownerName || 'Finance Manager'}</p>
-              <p className="text-xs text-slate-500 font-mono">{profile.email || 'finance@business.local'}</p>
+              {profile.ownerName && <p className="text-xs text-slate-600 dark:text-slate-400">{profile.ownerName}</p>}
+              {profile.email && <p className="text-xs text-slate-500 font-mono">{profile.email}</p>}
             </div>
 
             {/* Bill To */}
@@ -624,10 +661,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         {/* Footer Actions */}
         <div className="p-4 md:p-5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-500">
-            {isRecorded && (
+            {formError && (
+              <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold">
+                <span>{formError}</span>
+              </span>
+            )}
+            {!formError && isRecorded && (
               <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Recorded as Income transaction in your ledger!</span>
+                <span>Recorded invoice &amp; income transaction in your ledger!</span>
               </span>
             )}
           </div>

@@ -88,9 +88,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const billStatus = evaluateRecurringBills(recurringBills);
   const nextUpcomingBills = [...billStatus.overdue, ...billStatus.dueSoon].slice(0, 3);
 
-  // Recent transactions (limit 5)
+  // Recent transactions (limit 5, timezone-safe ISO sort)
   const recentTransactions = [...transactions]
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .sort((a, b) => {
+      const cmp = (b.date || '').localeCompare(a.date || '');
+      if (cmp !== 0) return cmp;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    })
     .slice(0, 5);
 
   const hasTransactions = transactions.length > 0;
@@ -99,13 +103,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-6">
       
-      {/* Demo Dataset Active Notification Banner */}
+      {/* Legacy Demo Dataset Active Notice (never auto-deletes existing records) */}
       {isDemoActive && (
         <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 min-w-0">
             <AlertCircle className="w-4 h-4 shrink-0 text-amber-500" />
             <span>
-              <strong>Sample Demo Dataset Active:</strong> You are viewing realistic sample transactions. Your financial metrics reflect preview data.
+              <strong>Sample Dataset Detected:</strong> Existing sample transactions (<code className="font-mono">tx_starter_*</code>) are present in this ledger. You may export or clear them at any time.
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -113,7 +117,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={onClearAll}
               className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors pointer-events-auto"
             >
-              Clear Demo & Start Fresh
+              Clear Demo &amp; Start Fresh
             </button>
             <button
               onClick={() => onNavigate('backup')}
@@ -127,14 +131,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       
       {/* Top Welcome Title & Primary Quick Action Bar */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <span className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
             Overview Hub
           </span>
-          <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100 tracking-tight">
-            Welcome Back, {profile.ownerName || 'Finance Manager'}
+          <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100 tracking-tight break-words">
+            {profile.ownerName ? `Welcome Back, ${profile.ownerName}` : 'Business Overview'}
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-slate-500 dark:text-slate-400 break-words">
             Real-time status for <span className="font-semibold">{profile.businessName || 'Business Workspace'}</span>.
           </p>
         </div>
@@ -420,12 +424,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             >
               Import Receipts
             </button>
-            {onResetToDemo && (
+            {import.meta.env.DEV && onResetToDemo && (
               <button
                 onClick={onResetToDemo}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold pointer-events-auto transition-colors"
               >
-                Load Sample Data (Preview Demo)
+                Load Sample Data (Dev Only)
               </button>
             )}
           </div>
@@ -633,7 +637,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-200'
                     }`}>
                       {tx.type === 'income' ? '+' : '-'}
-                      {formatCurrency(tx.amount, profile.currency, profile.numberFormatPreference)}
+                      {formatCurrency(tx.amount, tx.currency || profile.currency, profile.numberFormatPreference)}
                     </span>
                   </div>
                 ))}

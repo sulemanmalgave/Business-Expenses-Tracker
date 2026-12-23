@@ -55,11 +55,15 @@ export const HelpSupportView: React.FC<HelpSupportViewProps> = ({ onBack }) => {
     },
     {
       q: 'What are the limits on the Free Starter Plan?',
-      a: `The Free Starter Plan includes up to ${FREE_LIMITS.transactions} transactions, ${FREE_LIMITS.clients} clients, ${FREE_LIMITS.invoices} invoices, and ${FREE_LIMITS.recurringBills} recurring bill, plus always-free CSV export and JSON backup/restore. Upgrading to Pro Monthly or Pro Yearly removes these quotas and unlocks advanced reports and PDF statements.`,
+      a: `The Free Starter Plan includes up to ${FREE_LIMITS.transactions} transactions, ${FREE_LIMITS.clients} clients, ${FREE_LIMITS.invoices} invoices, and ${FREE_LIMITS.recurringBills} recurring bill, plus always-free CSV export and JSON backup/restore. Upgrading to Pro Monthly or Pro Yearly removes these quotas and unlocks App Lock (6-digit PIN), advanced analytics, receipt attachments, multiple businesses, and PDF statements.`,
     },
     {
       q: 'How are Pro subscriptions billed and restored?',
-      a: 'Pro Monthly and Pro Yearly subscriptions are billed via Razorpay (INR) for customers in India and via PayPal (USD) for customers outside India. To restore an active subscription on a new browser or after clearing storage, open Subscription -> Restore License and enter your Razorpay (sub_...) or PayPal (I-...) Subscription ID.',
+      a: 'Pro Monthly and Pro Yearly subscriptions are billed via Razorpay (INR) for customers in India and via PayPal (USD) for customers outside India. Subscription state is verified against the provider and persisted in our billing database. To restore an active subscription on a new browser or after clearing storage, open Subscription -> Restore License and enter your Razorpay (sub_...) or PayPal (I-...) Subscription ID.',
+    },
+    {
+      q: 'What happens to my records if my Pro subscription expires?',
+      a: 'Your financial records remain completely accessible and exportable forever. Pro-only features (such as App Lock, Statements, Analytics, Batch Receipts, and creating additional businesses) pause until renewal, and you are never locked out of viewing or exporting your data.',
     },
     {
       q: 'Does resetting the app cancel my Pro subscription?',

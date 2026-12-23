@@ -473,8 +473,8 @@
           </div>
 
           <div class="meta-badges">
-            <span class="badge">Effective: November 19, 2026</span>
-            <span class="badge badge-accent">Version 2.0</span>
+            <span class="badge">Effective: December 23, 2026</span>
+            <span class="badge badge-accent">Version 2.1</span>
           </div>
         </div>
 
@@ -498,7 +498,7 @@
             <h2>Regional Payment Gateways</h2>
             <p>
               Optional Pro subscriptions are processed through <strong>Razorpay</strong> (India) and
-              <strong>PayPal</strong> (outside India).
+              <strong>PayPal</strong> (outside India), with billing status stored in our persistent billing database.
             </p>
           </div>
 
@@ -554,7 +554,8 @@
           <h2 class="section-heading">2. Information Collected or Stored</h2>
           <p>
             We distinguish clearly between information stored only on your local device and limited billing information
-            transmitted to external services when you use optional Pro subscription features.
+            transmitted to and stored by our billing server and payment providers when you use optional Pro subscription
+            features.
           </p>
 
           <div class="two-col">
@@ -565,7 +566,8 @@
                 <li>
                   <strong>Business &amp; workspace profile:</strong> business name, owner/manager name, optional contact
                   email, business type, base currency, tax reserve percentage, financial year start, and display format
-                  preferences.
+                  preferences, plus a randomly generated local workspace ID used solely to associate optional Pro
+                  subscriptions.
                 </li>
                 <li>
                   <strong>Income &amp; expense records:</strong> amounts, dates, descriptions, types, currencies,
@@ -580,7 +582,7 @@
                   recurring bill schedules, and due dates.
                 </li>
                 <li>
-                  <strong>Receipt attachments:</strong> receipt files (PNG, JPG, WebP, or PDF attachments) that you
+                  <strong>Receipt attachments:</strong> receipt files (JPEG, PNG, WebP, or PDF attachments) that you
                   attach to transactions.
                 </li>
                 <li>
@@ -588,12 +590,13 @@
                   financial reports and statements.
                 </li>
                 <li>
-                  <strong>Local access protection:</strong> your chosen workspace display name, salted SHA-256 hash of
-                  your 6-digit PIN, optional recovery question, and salted hash of your recovery answer.
+                  <strong>Local App Lock protection (Pro):</strong> your chosen workspace display name, salted
+                  PBKDF2-SHA256 hash (100,000 iterations) of your 6-digit PIN, optional recovery question, and salted
+                  hash of your recovery answer. (Legacy SHA-256 credentials are automatically upgraded on sign-in.)
                 </li>
                 <li>
                   <strong>App preferences:</strong> light/dark theme choice, recent in-app search terms, last backup
-                  timestamp, and temporary pre-restore safety snapshots.
+                  timestamp, PIN lockout counters, and pre-restore safety snapshots.
                 </li>
               </ul>
             </div>
@@ -603,13 +606,15 @@
               <p>Only used if you purchase, verify, restore, or cancel a Pro plan:</p>
               <ul>
                 <li>
-                  <strong>Checkout request details:</strong> selected plan (Pro Monthly or Pro Yearly), selected billing
-                  region (India or International), and your profile owner name and email (when provided).
+                  <strong>Checkout request details:</strong> local workspace ID, selected plan (Pro Monthly or Pro
+                  Yearly), selected billing region (India or International), and your profile owner name and email (when
+                  provided).
                 </li>
                 <li>
                   <strong>Subscription status &amp; identifiers:</strong> payment provider name (Razorpay or PayPal),
-                  subscription ID, payment ID, verification signature, plan interval, billing currency/amount,
-                  subscription status, cancellation preference, and renewal/expiry date.
+                  subscription ID, payment ID, checkout session token, verification signature, plan interval, billing
+                  currency/amount, subscription status, cancellation preference, renewal/expiry date, and webhook/audit
+                  event records.
                 </li>
                 <li>
                   <strong>Payment credentials:</strong> entered directly with Razorpay or PayPal during checkout. The
@@ -630,13 +635,14 @@
           </p>
           <ul>
             <li>
-              <strong>IndexedDB (<code>BusinessExpenseTrackerDB</code>):</strong> primary local database storing your
-              transactions, categories, recurring bills, business profile, client directory, and attached receipt files.
+              <strong>IndexedDB (<code>BusinessExpenseTrackerDB</code> v3):</strong> primary local database storing your
+              transactions, categories, recurring bills, business profile, client directory, invoices, attached receipt
+              files, pre-restore safety snapshots, and metadata.
             </li>
             <li>
-              <strong>localStorage:</strong> stores secondary local workspace mirrors, theme preferences, multi-business
-              workspace lists, recent search queries, last backup timestamp, pre-restore snapshots, and hashed local PIN
-              credentials.
+              <strong>localStorage:</strong> stores secondary local workspace mirrors (large receipts excluded), theme
+              preferences, multi-business workspace lists, workspace identifier, recent search queries, last backup
+              timestamp, failed PIN attempt lockout state, and hashed local App Lock credentials.
             </li>
             <li>
               <strong>sessionStorage:</strong> stores a temporary session flag indicating whether the PIN lock is
@@ -685,9 +691,9 @@
                 profile name and email.
               </p>
               <p>
-                Razorpay independently collects and processes your payment method details (such as UPI, card, or
-                netbanking information) as required to authorize, complete, secure, and manage your subscription under
-                Razorpay&rsquo;s own privacy policy.
+                Razorpay also notifies our billing backend via signed webhook events for renewals, cancellations,
+                payment failures, suspensions, and refunds. Razorpay independently collects and processes your payment
+                method details (such as UPI, card, or netbanking information) under Razorpay&rsquo;s own privacy policy.
               </p>
               <a
                 href="https://razorpay.com/privacy-policy/"
@@ -711,9 +717,9 @@
                 complete approval directly on PayPal&rsquo;s website.
               </p>
               <p>
-                PayPal independently collects and processes your PayPal account, card, billing, and transaction
-                information as required to authorize, complete, secure, and manage recurring payments under
-                PayPal&rsquo;s own privacy policy.
+                PayPal also notifies our billing backend via verified webhook events for activations, renewals,
+                cancellations, suspensions, failed payments, and refunds. PayPal independently collects and processes
+                your PayPal account, card, billing, and transaction information under PayPal&rsquo;s own privacy policy.
               </p>
               <a
                 href="https://www.paypal.com/in/legalhub/paypal/privacy-full"
@@ -728,11 +734,12 @@
 
           <p>
             <strong>What our Application receives and retains from payment processing:</strong> When verifying,
-            checking, restoring, or cancelling a subscription, our backend receives limited billing metadata from
-            Razorpay or PayPal&mdash;specifically your subscription identifier, payment identifier (for Razorpay),
-            cryptographic verification signature, subscription status, billing interval, currency/amount, and next
-            renewal or expiry date. This limited metadata is stored in your local profile and temporarily cached in
-            server memory to confirm your Pro entitlement.
+            checking, restoring, cancelling, or receiving webhooks for a subscription, our backend receives limited
+            billing metadata from Razorpay or PayPal&mdash;specifically your workspace ID, subscription identifier,
+            payment identifier, cryptographic verification signature, subscription status, billing interval,
+            currency/amount, next renewal or expiry date, and deduplicated webhook event IDs. This metadata is stored
+            both in your local profile and in our persistent server-side SQLite billing database (including an audit
+            trail of subscription status changes) to prevent replay fraud and preserve verified entitlements.
           </p>
           <p>
             The Application does <strong>not</strong> receive, access, or store your full credit/debit card number, CVV
@@ -752,14 +759,15 @@
               To display and calculate your income, expenses, cash flow, category summaries, client profitability, tax
               reserve estimates, invoices, and statements locally on your device.
             </li>
-            <li>To protect local workspace access using your 6-digit PIN and optional recovery question.</li>
+            <li>To protect local workspace access for Pro users using your 6-digit PIN and optional recovery question.</li>
             <li>
               To export your data to CSV/Excel spreadsheets or JSON backup files and restore backups when requested by
               you.
             </li>
             <li>
-              To create checkout sessions, verify payment authenticity, check active renewal standing, restore licenses
-              by Subscription ID, and process cancellation requests for Pro subscriptions.
+              To create checkout sessions, verify payment authenticity, process provider webhooks idempotently, prevent
+              duplicate payment claims, maintain a subscription audit trail, check active renewal standing, restore
+              licenses by Subscription ID, and process cancellation requests for Pro subscriptions.
             </li>
           </ul>
         </section>
@@ -778,16 +786,16 @@
             </li>
             <li>
               <strong>Application billing backend:</strong> Used only when you initiate Pro checkout, verify a payment,
-              sync subscription status, recover a license by Subscription ID, or cancel renewal. Your bookkeeping ledger
-              is never sent to this backend.
+              sync subscription status, recover a license by Subscription ID, cancel renewal, or receive provider
+              webhook events. Your bookkeeping ledger is never sent to this backend.
             </li>
             <li>
               <strong>Razorpay (India):</strong> Receives subscription creation, verification, status, and cancellation
-              requests for Indian Pro subscriptions.
+              requests and sends webhook notifications for Indian Pro subscriptions.
             </li>
             <li>
               <strong>PayPal (Outside India):</strong> Receives subscription creation, verification, status, and
-              cancellation requests for International Pro subscriptions.
+              cancellation requests and sends webhook notifications for International Pro subscriptions.
             </li>
             <li>
               <strong>Hosting infrastructure:</strong> Standard web requests to load the Application or call billing
@@ -808,19 +816,22 @@
           <p>We apply practical technical safeguards aligned with the Application&rsquo;s architecture:</p>
           <ul>
             <li>
-              <strong>Local PIN hashing:</strong> Your 6-digit access PIN and optional security recovery answer are
-              hashed locally using salted SHA-256 via the browser&rsquo;s Web Crypto API rather than stored in plain
-              text.
+              <strong>Local PIN hashing &amp; lockout:</strong> For Pro App Lock users, your 6-digit access PIN and
+              optional security recovery answer are hashed locally using salted PBKDF2-SHA256 (100,000 iterations) with
+              persistent exponential backoff after repeated failed attempts. Expired or Free users are never locked out
+              of their financial records.
             </li>
             <li>
-              <strong>Server-side secret isolation:</strong> Razorpay and PayPal API secrets are stored exclusively on
-              the backend server in environment variables and are never included in frontend code or browser storage.
+              <strong>Server-side secret isolation:</strong> Razorpay and PayPal API secrets, webhook secrets, and
+              integrity signing keys are stored exclusively on the backend server in environment variables and are never
+              included in frontend code or browser storage.
             </li>
             <li>
-              <strong>Payment verification &amp; replay protection:</strong> Razorpay payments are verified server-side
-              using timing-safe HMAC-SHA256 signature verification and Razorpay API checks. PayPal subscriptions are
-              verified directly against PayPal&rsquo;s Subscriptions API. Processed payment IDs are tracked to prevent
-              replay abuse.
+              <strong>Payment verification, webhooks &amp; replay protection:</strong> Razorpay payments and webhooks
+              are verified server-side using timing-safe HMAC-SHA256 signature verification and Razorpay API checks.
+              PayPal subscriptions and webhooks are verified directly against PayPal&rsquo;s REST APIs. Processed
+              payment IDs and webhook event IDs are persisted in SQLite with atomic constraints to prevent replay and
+              duplicate processing.
             </li>
             <li>
               <strong>Backup restore protection:</strong> Restoring a JSON backup file restores your financial records
@@ -845,9 +856,10 @@
               application, clear site/browser data, or uninstall the app.
             </li>
             <li>
-              <strong>Backend subscription cache:</strong> Subscription status metadata is cached temporarily in server
-              memory to assist with status checks and resets when the server restarts; live status is checked directly
-              against Razorpay or PayPal as needed.
+              <strong>Persistent billing database:</strong> Checkout session records, subscription status records,
+              processed payment IDs, deduplicated webhook event records, and subscription audit logs are retained in our
+              server-side SQLite billing database to verify active entitlements, prevent replay abuse, reconcile
+              renewals/refunds, and support dispute resolution and financial auditing.
             </li>
             <li>
               <strong>Payment provider records:</strong> Transaction, billing, invoice, and compliance records created
@@ -864,12 +876,12 @@
           <ul>
             <li>
               <strong>Export your data:</strong> Export transactions, reports, and statements as Excel-compatible CSV
-              files or printable PDFs at any time&mdash;including on the Free Plan.
+              files or printable PDFs at any time&mdash;including on the Free Plan or after subscription expiry.
             </li>
             <li>
-              <strong>Backup and restore:</strong> Download a complete JSON backup of your transactions, categories,
-              clients, recurring bills, and profile from <strong>Backup &amp; Restore</strong>, and restore or merge
-              backups on any device.
+              <strong>Backup and restore:</strong> Download a complete JSON backup (including transactions, categories,
+              clients, recurring bills, invoices, receipt files, and profile) from <strong>Backup &amp; Restore</strong>,
+              and restore or merge backups on any device.
             </li>
             <li>
               <strong>Delete individual records:</strong> Delete individual transactions, custom categories, recurring
@@ -878,17 +890,17 @@
             <li>
               <strong>Delete Local App Data (Reset Application):</strong> Available in
               <strong>Backup &amp; Restore</strong>, the <strong>Reset Application</strong> option clears locally stored
-              transactions, custom categories, recurring bills, clients, attached receipt files in IndexedDB, recent
-              searches, pre-restore snapshots, and secondary workspace records, returning the local app to a clean
+              transactions, custom categories, recurring bills, clients, invoices, attached receipt files in IndexedDB,
+              recent searches, pre-restore snapshots, and secondary workspace records, returning the local app to a clean
               state.
             </li>
             <li>
               <strong>What local deletion cannot delete:</strong> Resetting the Application or clearing browser data
-              deletes data only on your device. It <strong>cannot</strong> delete payment, subscription, billing, or tax
-              records held independently by <strong>Razorpay</strong> or <strong>PayPal</strong>, nor does deleting
-              local app data automatically cancel an active recurring subscription. To cancel a subscription, use
-              <strong>Cancel Renewal</strong> under <strong>My Subscription</strong> or cancel directly inside your
-              Razorpay or PayPal account.
+              deletes data only on your device. It <strong>cannot</strong> delete billing/audit records required for
+              entitlement verification or payment, subscription, billing, or tax records held independently by
+              <strong>Razorpay</strong> or <strong>PayPal</strong>, nor does deleting local app data automatically
+              cancel an active recurring subscription. To cancel a subscription, use <strong>Cancel Renewal</strong>
+              under <strong>My Subscription</strong> or cancel directly inside your Razorpay or PayPal account.
             </li>
           </ul>
         </section>

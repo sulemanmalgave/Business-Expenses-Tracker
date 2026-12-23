@@ -91,14 +91,14 @@ export const AboutView: React.FC<AboutViewProps> = ({ onBack, onNavigate }) => {
           
           <div className="space-y-4 text-xs">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 space-y-1.5">
-              <span className="inline-block text-[9px] font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded uppercase">November 2026 Release (v1.2.0)</span>
+              <span className="inline-block text-[9px] font-bold bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded uppercase">December 2026 Release (v1.2.0)</span>
               <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">Production readiness, security hardening, and privacy transparency upgrade:</p>
               <ul className="list-disc pl-5 text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
-                <li>Upgraded Privacy Policy with full local storage, data retention, and Razorpay (India) / PayPal (International) payment processing disclosures, accessible prior to login at <code>/privacy-policy</code>.</li>
-                <li>Hardened server-side billing verification, entitlement signing, and production-only access controls.</li>
-                <li>Added dedicated Reset Application local data purge across IndexedDB stores (including receipt files) with clear confirmation dialogs.</li>
-                <li>Aligned Free Starter Plan and Pro Monthly / Pro Yearly plan descriptions and quota disclosures across the application.</li>
-                <li>Updated PNG PWA icons and manifest configuration for Microsoft PWABuilder compatibility.</li>
+                <li>Upgraded Privacy Policy (v2.1) with accurate disclosures for local IndexedDB v3 storage, persistent server-side SQLite billing metadata, webhooks, and Razorpay (India) / PayPal (International) processing at <code>/privacy-policy</code>.</li>
+                <li>Hardened server-side billing verification, Razorpay &amp; PayPal webhook endpoints, replay protection, audit logging, and strict live/sandbox environment separation.</li>
+                <li>Upgraded Pro App Lock to salted PBKDF2-SHA256 hashing with persistent lockout backoff while guaranteeing expired subscribers are never locked out of their financial records.</li>
+                <li>Improved IndexedDB v3 persistence with separate invoices/receipts/snapshots stores, per-business workspace isolation, and honest storage quota diagnostics.</li>
+                <li>Updated PNG PWA icons, service worker API bypass, and manifest configuration for Microsoft PWABuilder compatibility.</li>
               </ul>
             </div>
           </div>

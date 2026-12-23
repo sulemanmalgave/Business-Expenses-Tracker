@@ -21,8 +21,9 @@ import {
 } from 'lucide-react';
 import { Transaction, Category, UserProfile, RecurrencePeriod, Client } from '../types';
 import { DEFAULT_CURRENCIES, formatCurrency, compressImage } from '../utils/financeUtils';
-import { validateTransaction, roundMoney } from '../utils/financeCalculations';
+import { validateTransaction, roundMoney, isInternalTransfer } from '../utils/financeCalculations';
 import { FREE_LIMITS } from '../utils/subscriptionService';
+import { getReceiptImage, persistReceiptImage, deleteReceiptImage } from '../utils/indexedDbStorage';
 import { ClientSelector } from './ClientSelector';
 
 interface ExpensesViewProps {
@@ -31,6 +32,9 @@ interface ExpensesViewProps {
   profile: UserProfile;
   clients?: Client[];
   globalSearchQuery?: string;
+  autoOpenForm?: boolean;
+  initialClient?: { id?: string; name: string } | null;
+  onAutoOpenHandled?: () => void;
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   onEditTransaction: (id: string, updated: Partial<Transaction>) => void;
   onDeleteTransaction: (id: string) => void;
@@ -40,12 +44,18 @@ interface ExpensesViewProps {
   onUpgradeTrigger?: (reasonMessage?: string) => void;
 }
 
+const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
+const ALLOWED_RECEIPT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
   transactions,
   categories,
   profile,
   clients = [],
   globalSearchQuery,
+  autoOpenForm = false,
+  initialClient = null,
+  onAutoOpenHandled,
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
@@ -93,7 +103,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurrencePeriod, setRecurrencePeriod] = useState<RecurrencePeriod>('monthly');
   const [receiptBase64, setReceiptBase64] = useState<string>('');
+  const [receiptRef, setReceiptRef] = useState<string>('');
   const [receiptFileName, setReceiptFileName] = useState<string>('');
+  const [receiptError, setReceiptError] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
 
   // Custom inline category builder
@@ -102,12 +114,34 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   // Viewer state for receipts
   const [activeReceiptUrl, setActiveReceiptUrl] = useState<string | null>(null);
+  const [activeReceiptName, setActiveReceiptName] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const expenseCategories = categories.filter((c) => c.type === 'expense');
 
-  // Extract unique projects present in expenses for filtering
+  // Auto-open form when triggered from Dashboard / Header / Client profile
+  useEffect(() => {
+    if (!autoOpenForm) return;
+    if (!isPremium && transactions.length >= FREE_LIMITS.transactions) {
+      onUpgradeTrigger?.(
+        `Free plan quota of ${FREE_LIMITS.transactions} transactions reached. Upgrade to Pro for unlimited transactions.`
+      );
+      onAutoOpenHandled?.();
+      return;
+    }
+    setEditingTx(null);
+    setCurrency(profile.currency);
+    setSelectedCat(expenseCategories[0]?.name || '');
+    if (initialClient) {
+      setSelectedClientId(initialClient.id || '');
+      setSelectedClientName(initialClient.name);
+      setProject(initialClient.name);
+    }
+    setShowAddModal(true);
+    onAutoOpenHandled?.();
+  }, [autoOpenForm]);
+
   const existingProjects = Array.from(
     new Set(
       transactions
@@ -116,13 +150,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     )
   );
 
-  // Filter logic
-  const expenses = transactions.filter((t) => {
-    if (t.isTransfer || (t.category && (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer'))) {
-      return false;
-    }
-    return t.type === 'expense';
-  });
+  // Exclude internal transfers consistently via shared predicate
+  const expenses = transactions.filter((t) => !isInternalTransfer(t) && t.type === 'expense');
 
   const filteredExpenses = expenses.filter((t) => {
     const matchesSearch = 
@@ -145,30 +174,76 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     }, 0)
   );
 
-  // File Upload receipt converter
+  // Secure Pro-gated receipt upload persisted in IndexedDB `receipts` store
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setReceiptError('');
+
+    if (!isPremium) {
+      e.target.value = '';
+      onUpgradeTrigger?.('Attaching new receipt images or PDFs is a Pro feature. Existing attachments remain viewable and downloadable.');
+      return;
+    }
+    if (!ALLOWED_RECEIPT_TYPES.has(file.type) && !file.name.match(/\.(jpe?g|png|webp|pdf)$/i)) {
+      setReceiptError('Unsupported file format. Upload JPEG, PNG, WebP, or PDF.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_RECEIPT_BYTES) {
+      setReceiptError('Receipt exceeds the 10 MB size limit.');
+      e.target.value = '';
+      return;
+    }
 
     setIsUploading(true);
-    setReceiptFileName(file.name);
-
     const reader = new FileReader();
     reader.onloadend = async () => {
-      const base64 = reader.result as string;
       try {
-        const compressed = await compressImage(base64);
-        setReceiptBase64(compressed);
-      } catch (err) {
-        setReceiptBase64(base64);
+        const rawData = reader.result as string;
+        const storedData = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+          ? rawData
+          : await compressImage(rawData, 1000, 1000);
+        const refId = `rcpt_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+        const res = await persistReceiptImage(refId, storedData);
+        if (!res.ok) {
+          setReceiptError(res.error || 'Could not save receipt to local storage.');
+          return;
+        }
+        setReceiptRef(refId);
+        setReceiptBase64(storedData);
+        setReceiptFileName(file.name);
+      } catch {
+        setReceiptError('Failed to process receipt file.');
       } finally {
         setIsUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
       }
+    };
+    reader.onerror = () => {
+      setReceiptError('Failed reading receipt file.');
+      setIsUploading(false);
     };
     reader.readAsDataURL(file);
   };
 
-  const openEditModal = (tx: Transaction) => {
+  const handleOpenReceipt = async (tx: Transaction) => {
+    setActiveReceiptName(tx.receiptName || 'Receipt');
+    if (tx.receipt) {
+      setActiveReceiptUrl(tx.receipt);
+      return;
+    }
+    if (tx.receiptRef) {
+      const loaded = await getReceiptImage(tx.receiptRef);
+      if (loaded) {
+        setActiveReceiptUrl(loaded);
+      } else {
+        setReceiptError('Receipt binary was not found in local IndexedDB storage.');
+      }
+    }
+  };
+
+  const openEditModal = async (tx: Transaction) => {
     setEditingTx(tx);
     setAmount(tx.amount.toString());
     setCurrency(tx.currency || profile.currency);
@@ -184,10 +259,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setNotes(tx.notes || '');
     setIsRecurring(tx.isRecurring);
     setRecurrencePeriod(tx.recurrencePeriod);
+    setReceiptRef(tx.receiptRef || '');
     setReceiptBase64(tx.receipt || '');
     setReceiptFileName(tx.receiptName || '');
+    setReceiptError('');
     setFormErrors([]);
     setShowAddModal(true);
+    if (!tx.receipt && tx.receiptRef) {
+      const loaded = await getReceiptImage(tx.receiptRef);
+      if (loaded) setReceiptBase64(loaded);
+    }
   };
 
   const closeForm = () => {
@@ -206,8 +287,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setNotes('');
     setIsRecurring(false);
     setRecurrencePeriod('monthly');
+    setReceiptRef('');
     setReceiptBase64('');
     setReceiptFileName('');
+    setReceiptError('');
     setShowAddModal(false);
     setShowCatInput(false);
     setNewCatName('');
@@ -278,7 +361,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       notes: notes.trim() || undefined,
       isRecurring,
       recurrencePeriod: isRecurring ? recurrencePeriod : ('none' as const),
-      receipt: receiptBase64 || undefined,
+      receipt: receiptRef ? undefined : receiptBase64 || undefined,
+      receiptRef: receiptRef || undefined,
       receiptName: receiptFileName || undefined,
       updatedAt: new Date().toISOString(),
     };
@@ -487,11 +571,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     {tx.paymentMethod || 'Credit Card'}
                   </td>
                   <td className="py-3 px-4 text-center">
-                    {tx.receipt ? (
+                    {tx.receipt || tx.receiptRef ? (
                       <button
-                        onClick={() => setActiveReceiptUrl(tx.receipt || null)}
+                        type="button"
+                        onClick={() => handleOpenReceipt(tx)}
                         className="p-1 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 pointer-events-auto"
                         title="View Attached Receipt"
+                        aria-label="View Attached Receipt"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
@@ -500,7 +586,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     )}
                   </td>
                   <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                    {formatCurrency(tx.amount, profile.currency, profile.numberFormatPreference)}
+                    {formatCurrency(tx.amount, tx.currency || profile.currency, profile.numberFormatPreference)}
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1">
@@ -737,12 +823,17 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         </span>
                       )}
                     </span>
-                    {receiptBase64 && (
+                    {(receiptBase64 || receiptRef) && (
                       <button
                         type="button"
                         onClick={() => {
+                          if (receiptRef && receiptRef !== editingTx?.receiptRef) {
+                            deleteReceiptImage(receiptRef).catch(() => {});
+                          }
+                          setReceiptRef('');
                           setReceiptBase64('');
                           setReceiptFileName('');
+                          setReceiptError('');
                         }}
                         className="text-[10px] text-rose-500 font-bold hover:underline"
                       >
@@ -754,27 +845,50 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
                     onChange={handleFileChange}
                     className="hidden"
                   />
 
-                  {receiptBase64 ? (
+                  {receiptError && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 px-2.5 py-1.5 rounded-lg">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{receiptError}</span>
+                    </div>
+                  )}
+
+                  {receiptBase64 || receiptRef ? (
                     <div className="flex items-center gap-3">
-                      <img
-                        src={receiptBase64}
-                        alt="Receipt"
-                        className="w-12 h-12 rounded-lg object-cover border border-slate-200"
-                      />
-                      <span className="text-xs font-mono text-slate-600 truncate">{receiptFileName || 'Receipt Attached'}</span>
+                      {receiptBase64 && !receiptBase64.startsWith('data:application/pdf') ? (
+                        <img
+                          src={receiptBase64}
+                          alt="Receipt"
+                          className="w-12 h-12 rounded-lg object-cover border border-slate-200"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                          {receiptBase64.startsWith('data:application/pdf') || receiptFileName.toLowerCase().endsWith('.pdf') ? 'PDF' : 'FILE'}
+                        </div>
+                      )}
+                      <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate">{receiptFileName || 'Receipt Attached'}</span>
                     </div>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => {
+                        if (!isPremium) {
+                          onUpgradeTrigger?.('Attaching new receipt images or PDFs is a Pro feature. Existing attachments remain viewable and downloadable.');
+                          return;
+                        }
+                        fileInputRef.current?.click();
+                      }}
                       className="w-full py-2 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl text-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
-                      {isUploading ? 'Compressing receipt...' : 'Click to attach receipt image'}
+                      {isUploading
+                        ? 'Processing receipt...'
+                        : isPremium
+                          ? 'Click to attach receipt image or PDF (max 10 MB)'
+                          : 'Upgrade to Pro to attach receipt images or PDFs'}
                     </button>
                   )}
                 </div>
@@ -809,14 +923,47 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80"
           onClick={() => setActiveReceiptUrl(null)}
         >
-          <div className="max-w-2xl max-h-[85vh] bg-slate-900 rounded-2xl p-4 overflow-hidden relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              onClick={() => setActiveReceiptUrl(null)}
-              className="absolute top-2 right-2 p-1.5 bg-slate-800 text-white rounded-full hover:bg-slate-700"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <img src={activeReceiptUrl} alt="Receipt" className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" />
+          <div className="max-w-3xl w-full max-h-[85vh] bg-slate-900 rounded-2xl p-4 overflow-hidden relative flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 text-white">
+              <span className="text-xs font-mono truncate">{activeReceiptName || 'Receipt Attachment'}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={activeReceiptUrl}
+                  download={activeReceiptName || 'receipt'}
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors"
+                >
+                  Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setActiveReceiptUrl(null)}
+                  className="p-1.5 bg-slate-800 text-white rounded-full hover:bg-slate-700"
+                  aria-label="Close receipt viewer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            {activeReceiptUrl.startsWith('data:application/pdf') ? (
+              <object
+                data={activeReceiptUrl}
+                type="application/pdf"
+                className="w-full h-[70vh] rounded-lg bg-white"
+              >
+                <div className="p-6 text-center text-xs text-slate-300 space-y-2">
+                  <p>PDF preview is not supported in this browser view.</p>
+                  <a
+                    href={activeReceiptUrl}
+                    download={activeReceiptName || 'receipt.pdf'}
+                    className="inline-block px-3 py-1.5 bg-indigo-600 text-white rounded-lg font-bold"
+                  >
+                    Download PDF Receipt
+                  </a>
+                </div>
+              </object>
+            ) : (
+              <img src={activeReceiptUrl} alt={activeReceiptName || 'Receipt'} className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" />
+            )}
           </div>
         </div>
       )}
@@ -839,7 +986,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 Are you sure you want to delete <strong className="text-slate-800 dark:text-slate-200">"{confirmDeleteTx.description}"</strong>?
               </p>
               <div className="mt-2 py-2 px-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl text-xs font-mono font-bold text-rose-600">
-                {formatCurrency(confirmDeleteTx.amount, profile.currency, profile.numberFormatPreference)} • {confirmDeleteTx.date}
+                {formatCurrency(confirmDeleteTx.amount, confirmDeleteTx.currency || profile.currency, profile.numberFormatPreference)} • {confirmDeleteTx.date}
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">

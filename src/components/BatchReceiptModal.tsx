@@ -15,6 +15,7 @@ import {
 import { Transaction, Category, UserProfile } from '../types';
 import { BatchReceiptItem, parseReceiptLocally } from '../utils/receiptParser';
 import { formatCurrency } from '../utils/financeUtils';
+import { persistReceiptImage } from '../utils/indexedDbStorage';
 
 interface BatchReceiptModalProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ interface BatchReceiptModalProps {
   existingTransactions: Transaction[];
   onCommitTransactions: (transactions: Omit<Transaction, 'id'>[]) => void;
 }
+
+const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 
 export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   isOpen,
@@ -37,6 +40,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [previewItem, setPreviewItem] = useState<BatchReceiptItem | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -45,20 +49,30 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
   const handleFiles = async (fileList: FileList | File[]) => {
     setIsProcessing(true);
+    setUploadNotice(null);
     const newItems: BatchReceiptItem[] = [];
+    const skipped: string[] = [];
 
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
-      // Supported: PDF, JPG, JPEG, PNG, WEBP
       if (!file.type.match(/(image\/(jpeg|png|webp)|application\/pdf)/i) && !file.name.match(/\.(pdf|jpe?g|png|webp)$/i)) {
+        skipped.push(`${file.name} (unsupported type)`);
+        continue;
+      }
+      if (file.size > MAX_RECEIPT_BYTES) {
+        skipped.push(`${file.name} (exceeds 10 MB limit)`);
         continue;
       }
       const item = await parseReceiptLocally(file, existingTransactions, profile.currency);
       newItems.push(item);
     }
 
+    if (skipped.length > 0) {
+      setUploadNotice(`Skipped ${skipped.length} file(s): ${skipped.join(', ')}`);
+    }
     setItems((prev) => [...prev, ...newItems]);
     setIsProcessing(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDrag = (e: React.DragEvent) => {
@@ -81,6 +95,7 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
   };
 
   const handleUpdateItem = (id: string, updates: Partial<BatchReceiptItem['suggestedData']>) => {
+    setUploadNotice(null);
     setItems((prev) =>
       prev.map((item) =>
         item.id === id
@@ -101,27 +116,53 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
     if (previewItem?.id === id) setPreviewItem(null);
   };
 
-  const handleCommitAll = () => {
-    const validTransactions: Omit<Transaction, 'id'>[] = items.map((item) => ({
-      type: 'expense',
-      amount: Math.max(0.01, item.suggestedData.amount || 1.0),
-      currency: item.suggestedData.currency || profile.currency,
-      exchangeRate: 1.0,
-      category: item.suggestedData.category || expenseCategories[0]?.name || 'Other Expenses',
-      date: item.suggestedData.date,
-      description: item.suggestedData.vendor || item.fileName,
-      paymentMethod: item.suggestedData.paymentMethod || 'Credit Card',
-      account: 'Operating Account',
-      receipt: item.dataUrl || undefined,
-      receiptName: item.fileName,
-      notes: `Locally extracted receipt archive: ${item.fileName}`,
-      isRecurring: false,
-      recurrencePeriod: 'none',
-      createdAt: new Date().toISOString(),
-    }));
+  const handleCommitAll = async () => {
+    const missingAmounts = items.filter((item) => !item.suggestedData.amount || item.suggestedData.amount <= 0);
+    if (missingAmounts.length > 0) {
+      setUploadNotice(
+        `Enter a valid positive amount for ${missingAmounts.length} receipt(s) before committing (${missingAmounts.map((i) => i.fileName).join(', ')}).`
+      );
+      return;
+    }
+
+    setIsProcessing(true);
+    const validTransactions: Omit<Transaction, 'id'>[] = [];
+    for (const item of items) {
+      let receiptRef: string | undefined;
+      if (item.dataUrl) {
+        const refId = `rcpt_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+        const stored = await persistReceiptImage(refId, item.dataUrl);
+        if (stored.ok) {
+          receiptRef = refId;
+        } else {
+          setUploadNotice(stored.error || `Failed to save receipt attachment for ${item.fileName}.`);
+          setIsProcessing(false);
+          return;
+        }
+      }
+      validTransactions.push({
+        type: 'expense',
+        amount: item.suggestedData.amount,
+        currency: item.suggestedData.currency || profile.currency,
+        exchangeRate: 1.0,
+        category: item.suggestedData.category || expenseCategories[0]?.name || 'Other Expenses',
+        date: item.suggestedData.date,
+        description: item.suggestedData.vendor || item.fileName,
+        paymentMethod: item.suggestedData.paymentMethod || 'Credit Card',
+        account: 'Operating Account',
+        receiptRef,
+        receiptName: item.fileName,
+        notes: `Locally attached receipt: ${item.fileName}`,
+        isRecurring: false,
+        recurrencePeriod: 'none',
+        createdAt: new Date().toISOString(),
+      });
+    }
 
     onCommitTransactions(validTransactions);
     setItems([]);
+    setUploadNotice(null);
+    setIsProcessing(false);
     onClose();
   };
 
@@ -151,6 +192,12 @@ export const BatchReceiptModal: React.FC<BatchReceiptModalProps> = ({
 
         {/* Content Body */}
         <div className="p-6 overflow-y-auto flex-1 space-y-6">
+          {uploadNotice && (
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{uploadNotice}</span>
+            </div>
+          )}
           
           {/* Dropzone */}
           <div

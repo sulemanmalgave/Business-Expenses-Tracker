@@ -1,6 +1,19 @@
 import { Transaction, UserProfile } from '../types';
-import { roundMoney } from './financeCalculations';
-import { formatCurrency, formatIndianLakhsCrores } from './financeUtils';
+import { isInternalTransfer, roundMoney } from './financeCalculations';
+import { formatCurrency } from './financeUtils';
+
+/**
+ * Escapes untrusted strings for safe HTML interpolation in printable documents.
+ */
+export const escapeHtml = (val: unknown): string => {
+  if (val === null || val === undefined) return '';
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
 
 export interface AccountStatementTransaction {
   id: string;
@@ -88,13 +101,7 @@ export const getAvailableAccounts = (transactions: Transaction[]): string[] => {
 /**
  * Helper to check if a transaction represents an internal account transfer
  */
-const isAccountTransfer = (t: Transaction): boolean => {
-  return (
-    t.isTransfer === true ||
-    (t.category && (t.category.toLowerCase() === 'transfer' || t.category.toLowerCase() === 'account transfer')) ||
-    Boolean(t.transferToAccount && t.transferToAccount.trim())
-  );
-};
+const isAccountTransfer = (t: Transaction): boolean => isInternalTransfer(t);
 
 /**
  * Calculates a complete, verified Account Statement with Opening Balance,
@@ -429,11 +436,15 @@ export const calculateIncomeExpenseStatement = (params: {
 };
 
 /**
- * Escapes values for Excel-compatible CSV exports.
+ * Escapes values for Excel-compatible CSV exports and neutralizes formula injection (CWE-1236).
  */
 const escapeCsv = (val: unknown): string => {
   if (val === null || val === undefined) return '""';
-  const str = String(val);
+  if (typeof val === 'number') return `"${val}"`;
+  let str = String(val);
+  if (str && !/^-?\d+(\.\d+)?$/.test(str.trim()) && /^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   return `"${str.replace(/"/g, '""')}"`;
 };
 
@@ -649,16 +660,25 @@ export const printStatementToPDF = (
 
   const currency = profile.currency || 'INR';
   const numPref = profile.numberFormatPreference || 'en-IN';
+  const fmt = (val: number) => escapeHtml(formatCurrency(val, currency, numPref));
 
-  const fmt = (val: number) => formatCurrency(val, currency, numPref);
-
-  const title = isAccount
+  const rawTitle = isAccount
     ? `Account Statement – ${accountData.accountName}`
     : ieData.statementTitle;
 
+  const title = escapeHtml(rawTitle);
+  const periodLabel = escapeHtml(data.periodLabel);
+  const businessName = escapeHtml(profile.businessName || 'Business Expense Tracker');
+  const ownerSub = [profile.ownerName, profile.email].filter((s) => s && s.trim()).map(escapeHtml).join(' • ');
+  const businessType = escapeHtml(profile.businessType || 'Small Business');
+  const taxRate = escapeHtml(profile.taxRate ?? 0);
+  const safeCurrency = escapeHtml(currency);
+  const startDate = escapeHtml(data.startDate);
+  const endDate = escapeHtml(data.endDate);
+  const generatedStr = escapeHtml(new Date().toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }));
+
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
-    // If popup blocked, trigger standard window print on current view
     window.print();
     return;
   }
@@ -668,184 +688,63 @@ export const printStatementToPDF = (
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>${title} (${data.periodLabel})</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+  <title>${title} (${periodLabel})</title>
   <style>
-    @page {
-      size: A4 portrait;
-      margin: 12mm 10mm;
-    }
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      color: #0f172a;
-      background: #ffffff;
-      font-size: 11px;
-      line-height: 1.4;
-      padding: 16px;
-    }
-    .header-table {
-      width: 100%;
-      border-bottom: 2px solid #0f172a;
-      padding-bottom: 12px;
-      margin-bottom: 16px;
-    }
-    .brand-title {
-      font-size: 18px;
-      font-weight: 800;
-      color: #0f172a;
-      letter-spacing: -0.5px;
-    }
-    .brand-sub {
-      font-size: 11px;
-      color: #475569;
-      font-weight: 600;
-    }
-    .doc-meta {
-      text-align: right;
-      font-size: 10px;
-      color: #64748b;
-    }
-    .doc-title {
-      font-size: 15px;
-      font-weight: 700;
-      color: #1e3a8a;
-      margin-top: 4px;
-    }
-    .kpi-grid {
-      display: table;
-      width: 100%;
-      margin-bottom: 16px;
-      border-collapse: separate;
-      border-spacing: 8px 0;
-    }
-    .kpi-card {
-      display: table-cell;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 8px 12px;
-      width: 25%;
-      vertical-align: top;
-    }
-    .kpi-label {
-      font-size: 9px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: #64748b;
-      margin-bottom: 3px;
-    }
-    .kpi-value {
-      font-size: 13px;
-      font-weight: 800;
-      font-family: "SF Mono", Monaco, Consolas, monospace;
-      color: #0f172a;
-    }
+    @page { size: A4 portrait; margin: 12mm 10mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 11px; line-height: 1.4; padding: 16px; }
+    .header-table { width: 100%; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
+    .brand-title { font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px; }
+    .brand-sub { font-size: 11px; color: #475569; font-weight: 600; }
+    .doc-meta { text-align: right; font-size: 10px; color: #64748b; }
+    .doc-title { font-size: 15px; font-weight: 700; color: #1e3a8a; margin-top: 4px; }
+    .kpi-grid { display: table; width: 100%; margin-bottom: 16px; border-collapse: separate; border-spacing: 8px 0; }
+    .kpi-card { display: table-cell; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px; width: 25%; vertical-align: top; }
+    .kpi-label { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; margin-bottom: 3px; }
+    .kpi-value { font-size: 13px; font-weight: 800; font-family: "SF Mono", Monaco, Consolas, monospace; color: #0f172a; }
     .kpi-green { color: #166534; }
     .kpi-rose { color: #991b1b; }
     .kpi-blue { color: #1e40af; }
-
-    .category-section {
-      margin-bottom: 16px;
-    }
-    .section-title {
-      font-size: 11px;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: #334155;
-      border-bottom: 1px solid #cbd5e1;
-      padding-bottom: 4px;
-      margin-bottom: 8px;
-    }
-    table.data-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 16px;
-      font-size: 10px;
-    }
-    table.data-table thead {
-      display: table-header-group;
-    }
-    table.data-table th {
-      background: #0f172a;
-      color: #ffffff;
-      font-weight: 700;
-      text-transform: uppercase;
-      font-size: 9px;
-      letter-spacing: 0.5px;
-      padding: 6px 8px;
-      text-align: left;
-    }
-    table.data-table td {
-      padding: 5px 8px;
-      border-bottom: 1px solid #f1f5f9;
-      color: #334155;
-    }
-    table.data-table tr:nth-child(even) td {
-      background: #f8fafc;
-    }
-    table.data-table tr {
-      page-break-inside: avoid;
-    }
+    .category-section { margin-bottom: 16px; }
+    .section-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #334155; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 8px; }
+    table.data-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 10px; }
+    table.data-table thead { display: table-header-group; }
+    table.data-table th { background: #0f172a; color: #ffffff; font-weight: 700; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px; padding: 6px 8px; text-align: left; }
+    table.data-table td { padding: 5px 8px; border-bottom: 1px solid #f1f5f9; color: #334155; }
+    table.data-table tr:nth-child(even) td { background: #f8fafc; }
+    table.data-table tr { page-break-inside: avoid; }
     .text-right { text-align: right; }
     .text-center { text-align: center; }
     .font-mono { font-family: "SF Mono", Monaco, Consolas, monospace; }
-    .badge {
-      display: inline-block;
-      padding: 1px 5px;
-      border-radius: 4px;
-      font-size: 8px;
-      font-weight: 700;
-      text-transform: uppercase;
-    }
+    .badge { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 8px; font-weight: 700; text-transform: uppercase; }
     .badge-income { background: #dcfce7; color: #15803d; }
     .badge-expense { background: #fee2e2; color: #b91c1c; }
     .badge-transfer { background: #e0e7ff; color: #4338ca; }
-
-    .footer {
-      border-top: 1px solid #e2e8f0;
-      padding-top: 8px;
-      font-size: 9px;
-      color: #94a3b8;
-      display: flex;
-      justify-content: space-between;
-      margin-top: 20px;
-    }
-    @media print {
-      body { padding: 0; }
-      .no-print { display: none !important; }
-    }
+    .footer { border-top: 1px solid #e2e8f0; padding-top: 8px; font-size: 9px; color: #94a3b8; display: flex; justify-content: space-between; margin-top: 20px; }
+    @media print { body { padding: 0; } .no-print { display: none !important; } }
   </style>
 </head>
 <body>
   <div class="no-print" style="background: #2563eb; color: #ffffff; padding: 10px 16px; margin: -16px -16px 16px -16px; display: flex; justify-content: space-between; align-items: center;">
-    <div>
-      <strong>Print / Save as PDF Preview:</strong> Click "Print / Save PDF" below to save this verified statement.
-    </div>
-    <button onclick="window.print()" style="background: #ffffff; color: #2563eb; font-weight: bold; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-      🖨️ Print / Save PDF
-    </button>
+    <div><strong>Print / Save as PDF Preview:</strong> Use your browser Print dialog (Ctrl+P / Cmd+P) or click Print / Save PDF.</div>
+    <button id="bet-print-btn" type="button" style="background: #ffffff; color: #2563eb; font-weight: bold; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 12px;">Print / Save PDF</button>
   </div>
 
   <table class="header-table">
     <tr>
       <td style="vertical-align: top;">
-        <div class="brand-title">${profile.businessName || 'Business Expense Tracker'}</div>
-        <div class="brand-sub">${profile.ownerName || 'Finance Manager'} • ${profile.email || 'finance@business.local'}</div>
+        <div class="brand-title">${businessName}</div>
+        ${ownerSub ? `<div class="brand-sub">${ownerSub}</div>` : ''}
         <div style="font-size: 9px; color: #64748b; margin-top: 2px;">
-          Business Type: ${profile.businessType || 'Small Business'} • Tax ID / GST Rate: ${profile.taxRate}%
+          Business Type: ${businessType} • Tax Rate: ${taxRate}%
         </div>
       </td>
       <td class="doc-meta" style="vertical-align: top;">
         <div class="doc-title">${title}</div>
-        <div><strong>Period:</strong> ${data.periodLabel}</div>
-        <div><strong>Date Range:</strong> ${data.startDate} to ${data.endDate}</div>
-        <div><strong>Currency:</strong> ${currency} • <strong>Generated:</strong> ${new Date().toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}</div>
+        <div><strong>Period:</strong> ${periodLabel}</div>
+        <div><strong>Date Range:</strong> ${startDate} to ${endDate}</div>
+        <div><strong>Currency:</strong> ${safeCurrency} • <strong>Generated:</strong> ${generatedStr}</div>
       </td>
     </tr>
   </table>
@@ -888,36 +787,35 @@ export const printStatementToPDF = (
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Transactions Count</div>
-        <div class="kpi-value">${ieData.transactions.length} (${ieData.incomeCount} in / ${ieData.expenseCount} out)</div>
+        <div class="kpi-value">${escapeHtml(ieData.transactions.length)} (${escapeHtml(ieData.incomeCount)} in / ${escapeHtml(ieData.expenseCount)} out)</div>
       </div>
     </div>
   `
   }
 
   ${
-    !isAccount && ieData.expenseCategories.length > 0
+    !isAccount && ieData.incomeCategories.length > 0
       ? `
     <div class="category-section">
-      <div class="section-title">Expense Allocation Breakdown</div>
+      <div class="section-title">Income Allocation Breakdown (${escapeHtml(ieData.incomeCategories.length)} categories)</div>
       <table class="data-table" style="margin-bottom: 10px;">
         <thead>
           <tr>
-            <th>Expense Category</th>
+            <th>Income Category</th>
             <th class="text-center">Count</th>
             <th class="text-right">Amount</th>
             <th class="text-right">Share (%)</th>
           </tr>
         </thead>
         <tbody>
-          ${ieData.expenseCategories
-            .slice(0, 6)
+          ${ieData.incomeCategories
             .map(
               (cat) => `
             <tr>
-              <td><strong>${cat.category}</strong></td>
-              <td class="text-center font-mono">${cat.count}</td>
-              <td class="text-right font-mono font-bold">${fmt(cat.amount)}</td>
-              <td class="text-right font-mono">${cat.percentage}%</td>
+              <td><strong>${escapeHtml(cat.category)}</strong></td>
+              <td class="text-center font-mono">${escapeHtml(cat.count)}</td>
+              <td class="text-right font-mono">${fmt(cat.amount)}</td>
+              <td class="text-right font-mono">${escapeHtml(cat.percentage)}%</td>
             </tr>
           `
             )
@@ -929,7 +827,41 @@ export const printStatementToPDF = (
       : ''
   }
 
-  <div class="section-title">Detailed Transaction Record (${data.transactions.length} entries)</div>
+  ${
+    !isAccount && ieData.expenseCategories.length > 0
+      ? `
+    <div class="category-section">
+      <div class="section-title">Expense Allocation Breakdown (${escapeHtml(ieData.expenseCategories.length)} categories)</div>
+      <table class="data-table" style="margin-bottom: 10px;">
+        <thead>
+          <tr>
+            <th>Expense Category</th>
+            <th class="text-center">Count</th>
+            <th class="text-right">Amount</th>
+            <th class="text-right">Share (%)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${ieData.expenseCategories
+            .map(
+              (cat) => `
+            <tr>
+              <td><strong>${escapeHtml(cat.category)}</strong></td>
+              <td class="text-center font-mono">${escapeHtml(cat.count)}</td>
+              <td class="text-right font-mono">${fmt(cat.amount)}</td>
+              <td class="text-right font-mono">${escapeHtml(cat.percentage)}%</td>
+            </tr>
+          `
+            )
+            .join('')}
+        </tbody>
+      </table>
+    </div>
+  `
+      : ''
+  }
+
+  <div class="section-title">Detailed Transaction Record (${escapeHtml(data.transactions.length)} entries)</div>
   <table class="data-table">
     <thead>
       <tr>
@@ -955,16 +887,16 @@ export const printStatementToPDF = (
               .map(
                 (tx) => `
         <tr>
-          <td class="font-mono">${tx.date}</td>
+          <td class="font-mono">${escapeHtml(tx.date)}</td>
           <td>
-            <strong>${tx.description}</strong>
-            ${tx.project ? `<span style="color: #64748b; font-size: 8px;"> (${tx.project})</span>` : ''}
+            <strong>${escapeHtml(tx.description)}</strong>
+            ${tx.project ? `<span style="color: #64748b; font-size: 8px;"> (${escapeHtml(tx.project)})</span>` : ''}
           </td>
-          <td>${tx.category}</td>
+          <td>${escapeHtml(tx.category)}</td>
           <td>
             <span class="badge ${
               tx.txType === 'income' ? 'badge-income' : tx.txType === 'expense' ? 'badge-expense' : 'badge-transfer'
-            }">${tx.txType.replace('_', ' ')}</span>
+            }">${escapeHtml(tx.txType.replace('_', ' '))}</span>
           </td>
           <td class="text-right font-mono" style="color: #166534;">${tx.inflow > 0 ? '+' + fmt(tx.inflow) : '–'}</td>
           <td class="text-right font-mono" style="color: #991b1b;">${tx.outflow > 0 ? '-' + fmt(tx.outflow) : '–'}</td>
@@ -977,13 +909,13 @@ export const printStatementToPDF = (
               .map(
                 (tx) => `
         <tr>
-          <td class="font-mono">${tx.date}</td>
+          <td class="font-mono">${escapeHtml(tx.date)}</td>
           <td>
-            <strong>${tx.description}</strong>
-            ${tx.account ? `<span style="color: #64748b; font-size: 8px;"> [${tx.account}]</span>` : ''}
+            <strong>${escapeHtml(tx.description)}</strong>
+            ${tx.account ? `<span style="color: #64748b; font-size: 8px;"> [${escapeHtml(tx.account)}]</span>` : ''}
           </td>
-          <td>${tx.category}</td>
-          <td>${tx.project || '–'}</td>
+          <td>${escapeHtml(tx.category)}</td>
+          <td>${escapeHtml(tx.project || '–')}</td>
           <td class="text-right font-mono" style="color: #166534;">${tx.income > 0 ? '+' + fmt(tx.income) : '–'}</td>
           <td class="text-right font-mono" style="color: #991b1b;">${tx.expense > 0 ? '-' + fmt(tx.expense) : '–'}</td>
         </tr>
@@ -995,19 +927,9 @@ export const printStatementToPDF = (
   </table>
 
   <div class="footer">
-    <div>Official Statement generated by <strong>Business Expense Tracker – Small Business</strong>. Verified offline on-device ledger.</div>
-    <div>Page 1 of 1 • ${data.startDate} to ${data.endDate}</div>
+    <div>Statement generated by <strong>Business Expense Tracker – Small Business</strong> from on-device ledger records.</div>
+    <div>${startDate} to ${endDate}</div>
   </div>
-
-  <script>
-    // Auto-focus print dialog on window load if requested
-    window.addEventListener('load', () => {
-      // Allow slight delay for rendering fonts
-      setTimeout(() => {
-        window.print();
-      }, 350);
-    });
-  </script>
 </body>
 </html>
   `;
@@ -1015,4 +937,33 @@ export const printStatementToPDF = (
   printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();
+
+  const printBtn = printWindow.document.getElementById('bet-print-btn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => {
+      try {
+        printWindow.focus();
+        printWindow.print();
+      } catch {
+        // Ignore if window closed
+      }
+    });
+  }
+
+  try {
+    printWindow.opener = null;
+  } catch {
+    // Some browsers make opener read-only
+  }
+
+  setTimeout(() => {
+    try {
+      if (!printWindow.closed) {
+        printWindow.focus();
+        printWindow.print();
+      }
+    } catch {
+      // Ignore if closed or blocked
+    }
+  }, 350);
 };

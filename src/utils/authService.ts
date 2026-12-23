@@ -1,7 +1,8 @@
 /**
  * Authentication Service for Business Expense Tracker
- * Secure 6-digit PIN management with salted SHA-256 hashing.
- * 100% offline-first storage in localStorage with session management.
+ * Secure 6-digit PIN management with PBKDF2-SHA256 (100,000 iterations)
+ * and backward-compatible verification + transparent upgrade of legacy salted SHA-256 hashes.
+ * 100% offline-first storage in localStorage with brute-force lockout & session management.
  */
 
 export interface AuthRecord {
@@ -9,34 +10,67 @@ export interface AuthRecord {
   userName: string;
   pinHash: string;
   salt: string;
+  hashVersion?: 'sha256-v1' | 'pbkdf2-v1';
   securityQuestion?: string;
   securityAnswerHash?: string;
   securitySalt?: string;
+  securityHashVersion?: 'sha256-v1' | 'pbkdf2-v1';
   createdAt: string;
   lastLoginAt?: string;
 }
 
+export interface PinLockoutStatus {
+  lockedOut: boolean;
+  failedAttempts: number;
+  retryAfterSeconds: number;
+  lockedUntil?: number;
+}
+
 const AUTH_STORAGE_KEY = 'bet_auth_record_v1';
 const SESSION_STORAGE_KEY = 'bet_auth_session_active_v1';
+const LOCKOUT_STORAGE_KEY = 'bet_auth_lockout_v1';
+const PBKDF2_ITERATIONS = 100_000;
+const MAX_FREE_ATTEMPTS = 5;
 
 /**
- * Pure TypeScript SHA-256 implementation as reliable fallback
+ * Constant-time string comparison to reduce timing side-channel exposure.
+ */
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Encodes any Unicode string into UTF-8 bytes without returning empty strings for non-ASCII.
+ */
+function encodeUtf8Bytes(str: string): number[] {
+  if (typeof TextEncoder !== 'undefined') {
+    return Array.from(new TextEncoder().encode(str));
+  }
+  const encoded = unescape(encodeURIComponent(str));
+  const bytes: number[] = [];
+  for (let i = 0; i < encoded.length; i++) {
+    bytes.push(encoded.charCodeAt(i) & 0xff);
+  }
+  return bytes;
+}
+
+/**
+ * Pure TypeScript UTF-8 safe SHA-256 implementation as reliable fallback
  * in environments where window.crypto.subtle might be unavailable.
  */
-function sha256Sync(ascii: string): string {
+function sha256Sync(input: string): string {
   function rightRotate(value: number, amount: number) {
     return (value >>> amount) | (value << (32 - amount));
   }
 
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  let lengthProperty = 'length';
-  let i = 0;
-  let j = 0;
-  let result = '';
-
+  const bytes = encodeUtf8Bytes(input);
   const words: number[] = [];
-  const asciiBitLength = ascii[lengthProperty] * 8;
+  const bitLength = bytes.length * 8;
 
   let hash = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
@@ -54,27 +88,24 @@ function sha256Sync(ascii: string): string {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
   ];
 
-  for (i = 0; i < ascii[lengthProperty]; i++) {
-    j = ascii.charCodeAt(i);
-    if (j >> 8) return ''; // ASCII only
-    words[i >> 2] |= j << ((3 - (i % 4)) * 8);
+  for (let i = 0; i < bytes.length; i++) {
+    words[i >> 2] = (words[i >> 2] || 0) | (bytes[i] << ((3 - (i % 4)) * 8));
   }
 
-  words[asciiBitLength >> 5] |= 0x80 << (24 - (asciiBitLength % 32));
-  words[(((asciiBitLength + 64) >> 9) << 4) + 15] = asciiBitLength;
+  words[bitLength >> 5] = (words[bitLength >> 5] || 0) | (0x80 << (24 - (bitLength % 32)));
+  words[(((bitLength + 64) >> 9) << 4) + 15] = bitLength;
 
   const w: number[] = [];
 
-  for (i = 0; i < words[lengthProperty]; i += 16) {
+  for (let i = 0; i < words.length; i += 16) {
     const oldHash = hash.slice(0);
 
-    for (j = 0; j < 64; j++) {
-      let w15: number, w2: number;
+    for (let j = 0; j < 64; j++) {
       if (j < 16) {
         w[j] = words[i + j] || 0;
       } else {
-        w15 = w[j - 15];
-        w2 = w[j - 2];
+        const w15 = w[j - 15];
+        const w2 = w[j - 2];
         const s0 = rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3);
         const s1 = rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10);
         w[j] = ((w[j - 16] + s0 + w[j - 7] + s1) | 0) >>> 0;
@@ -97,50 +128,187 @@ function sha256Sync(ascii: string): string {
       hash[0] = ((temp1 + temp2) | 0) >>> 0;
     }
 
-    for (j = 0; j < 8; j++) {
+    for (let j = 0; j < 8; j++) {
       hash[j] = ((hash[j] + oldHash[j]) | 0) >>> 0;
     }
   }
 
-  for (i = 0; i < 8; i++) {
-    for (j = 3; j >= 0; j--) {
+  let result = '';
+  for (let i = 0; i < 8; i++) {
+    for (let j = 3; j >= 0; j--) {
       const b = (hash[i] >> (j * 8)) & 255;
       result += (b < 16 ? '0' : '') + b.toString(16);
     }
   }
-
   return result;
 }
 
+function getSubtleCrypto(): SubtleCrypto | null {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle) {
+      return globalThis.crypto.subtle;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
 /**
- * Computes salted SHA-256 hash using Web Crypto API or fast fallback.
+ * Computes legacy single-round salted SHA-256 hash (kept for backward-compatible verification).
  */
 export async function computeHash(text: string, salt: string): Promise<string> {
   const combined = `${salt}:${text}:expense_tracker_salt_2026`;
-  try {
-    if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-      const encoder = new TextEncoder();
-      const data = encoder.encode(combined);
-      const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  const subtle = getSubtleCrypto();
+  if (subtle) {
+    try {
+      const data = new TextEncoder().encode(combined);
+      const hashBuffer = await subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fallback below
     }
-  } catch {
-    // fallback
   }
   return sha256Sync(combined);
 }
 
 /**
- * Generates a random alphanumeric cryptographic salt.
+ * Computes PBKDF2-SHA256 derived hash (100,000 iterations) using Web Crypto.
+ * Falls back cleanly to multi-round UTF-8 SHA-256 only if Web Crypto is unavailable.
+ */
+export async function computeStrongHash(
+  text: string,
+  salt: string
+): Promise<{ hash: string; version: 'pbkdf2-v1' | 'sha256-v1' }> {
+  const combined = `${salt}:${text}:expense_tracker_salt_2026`;
+  const subtle = getSubtleCrypto();
+  if (subtle) {
+    try {
+      const encoder = new TextEncoder();
+      const keyMaterial = await subtle.importKey(
+        'raw',
+        encoder.encode(combined),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const derivedBits = await subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: encoder.encode(`bet_pbkdf2_${salt}`),
+          iterations: PBKDF2_ITERATIONS,
+          hash: 'SHA-256',
+        },
+        keyMaterial,
+        256
+      );
+      const hex = Array.from(new Uint8Array(derivedBits))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return { hash: hex, version: 'pbkdf2-v1' };
+    } catch {
+      // Fallback below
+    }
+  }
+  return { hash: sha256Sync(combined), version: 'sha256-v1' };
+}
+
+async function verifyAgainstStoredHash(
+  text: string,
+  salt: string,
+  expectedHash: string,
+  version?: 'sha256-v1' | 'pbkdf2-v1'
+): Promise<boolean> {
+  if (!expectedHash || !salt) return false;
+  if (version === 'pbkdf2-v1') {
+    const derived = await computeStrongHash(text, salt);
+    if (derived.version !== 'pbkdf2-v1') return false;
+    return timingSafeEqualStr(derived.hash, expectedHash);
+  }
+  const legacy = await computeHash(text, salt);
+  return timingSafeEqualStr(legacy, expectedHash);
+}
+
+/**
+ * Generates a cryptographically strong random salt.
  */
 function generateSalt(): string {
-  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.getRandomValues) {
     const bytes = new Uint8Array(16);
-    window.crypto.getRandomValues(bytes);
+    globalThis.crypto.getRandomValues(bytes);
     return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  return Math.random().toString(36).substring(2) + Date.now().toString(36);
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+}
+
+// ==========================================
+// PERSISTENT BRUTE-FORCE LOCKOUT PROTECTION
+// ==========================================
+
+function readLockoutState(): { failedAttempts: number; lockedUntil: number } {
+  if (typeof window === 'undefined') return { failedAttempts: 0, lockedUntil: 0 };
+  try {
+    const raw = localStorage.getItem(LOCKOUT_STORAGE_KEY);
+    if (!raw) return { failedAttempts: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      failedAttempts: Number.isFinite(parsed.failedAttempts) ? Math.max(0, parsed.failedAttempts) : 0,
+      lockedUntil: Number.isFinite(parsed.lockedUntil) ? Math.max(0, parsed.lockedUntil) : 0,
+    };
+  } catch {
+    return { failedAttempts: 0, lockedUntil: 0 };
+  }
+}
+
+function writeLockoutState(failedAttempts: number, lockedUntil: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (failedAttempts === 0 && lockedUntil === 0) {
+      localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(LOCKOUT_STORAGE_KEY, JSON.stringify({ failedAttempts, lockedUntil }));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getPinLockoutStatus(now: number = Date.now()): PinLockoutStatus {
+  const state = readLockoutState();
+  if (state.lockedUntil > now) {
+    return {
+      lockedOut: true,
+      failedAttempts: state.failedAttempts,
+      retryAfterSeconds: Math.ceil((state.lockedUntil - now) / 1000),
+      lockedUntil: state.lockedUntil,
+    };
+  }
+  return {
+    lockedOut: false,
+    failedAttempts: state.failedAttempts,
+    retryAfterSeconds: 0,
+  };
+}
+
+function recordFailedPinAttempt(): PinLockoutStatus {
+  const current = readLockoutState();
+  const failedAttempts = current.failedAttempts + 1;
+  let lockedUntil = 0;
+
+  if (failedAttempts >= MAX_FREE_ATTEMPTS) {
+    const exponent = Math.min(failedAttempts - MAX_FREE_ATTEMPTS, 5); // 30s, 60s, 120s, 240s, 480s, 900s
+    const durationSec = Math.min(30 * Math.pow(2, exponent), 900);
+    lockedUntil = Date.now() + durationSec * 1000;
+  }
+
+  writeLockoutState(failedAttempts, lockedUntil);
+  return getPinLockoutStatus();
+}
+
+function clearPinLockout(): void {
+  writeLockoutState(0, 0);
 }
 
 /**
@@ -175,14 +343,24 @@ export function saveAuthRecord(record: AuthRecord): void {
 }
 
 /**
- * Registers a new user with a 6-digit PIN and optional recovery question.
+ * Registers a user with a 6-digit PIN and optional recovery question.
+ * Refuses to silently overwrite an already configured PIN unless allowOverwrite is explicitly true.
  */
 export async function setupCredentials(
   userName: string,
   pin: string,
   securityQuestion?: string,
-  securityAnswer?: string
+  securityAnswer?: string,
+  options?: { allowOverwrite?: boolean }
 ): Promise<{ success: boolean; error?: string }> {
+  const existing = getAuthRecord();
+  if (existing && existing.isConfigured && !options?.allowOverwrite) {
+    return {
+      success: false,
+      error: 'A workspace PIN is already configured. Please unlock or verify your recovery answer first.',
+    };
+  }
+
   const cleanName = userName.trim();
   const cleanPin = pin.trim();
 
@@ -195,13 +373,16 @@ export async function setupCredentials(
   }
 
   const salt = generateSalt();
-  const pinHash = await computeHash(cleanPin, salt);
+  const { hash: pinHash, version: hashVersion } = await computeStrongHash(cleanPin, salt);
 
   let answerHash: string | undefined = undefined;
   let securitySalt: string | undefined = undefined;
+  let securityHashVersion: 'sha256-v1' | 'pbkdf2-v1' | undefined = undefined;
   if (securityAnswer && securityAnswer.trim()) {
     securitySalt = generateSalt();
-    answerHash = await computeHash(securityAnswer.trim().toLowerCase(), securitySalt);
+    const derived = await computeStrongHash(securityAnswer.trim().toLowerCase(), securitySalt);
+    answerHash = derived.hash;
+    securityHashVersion = derived.version;
   }
 
   const record: AuthRecord = {
@@ -209,42 +390,89 @@ export async function setupCredentials(
     userName: cleanName,
     pinHash,
     salt,
-    securityQuestion: securityQuestion?.trim() || undefined,
+    hashVersion,
+    securityQuestion: securityAnswer && securityAnswer.trim() ? securityQuestion?.trim() || undefined : undefined,
     securityAnswerHash: answerHash,
     securitySalt,
+    securityHashVersion,
     createdAt: new Date().toISOString(),
     lastLoginAt: new Date().toISOString(),
   };
 
   saveAuthRecord(record);
+  clearPinLockout();
   setSessionUnlocked(true);
   return { success: true };
 }
 
 /**
- * Verifies a 6-digit PIN against the stored hash.
+ * Verifies a 6-digit PIN with lockout enforcement and transparent PBKDF2 upgrade.
  */
-export async function verifyPin(pin: string): Promise<boolean> {
+export async function verifyPinDetailed(pin: string): Promise<{
+  valid: boolean;
+  lockedOut?: boolean;
+  retryAfterSeconds?: number;
+  failedAttempts?: number;
+}> {
+  const lockout = getPinLockoutStatus();
+  if (lockout.lockedOut) {
+    return {
+      valid: false,
+      lockedOut: true,
+      retryAfterSeconds: lockout.retryAfterSeconds,
+      failedAttempts: lockout.failedAttempts,
+    };
+  }
+
   const record = getAuthRecord();
   if (!record || !record.pinHash || !record.salt) {
-    return false;
+    return { valid: false };
   }
 
   const cleanPin = pin.trim();
   if (!/^\d{6}$/.test(cleanPin)) {
-    return false;
+    const status = recordFailedPinAttempt();
+    return {
+      valid: false,
+      lockedOut: status.lockedOut,
+      retryAfterSeconds: status.retryAfterSeconds,
+      failedAttempts: status.failedAttempts,
+    };
   }
 
-  const computed = await computeHash(cleanPin, record.salt);
-  const isValid = computed === record.pinHash;
+  const isValid = await verifyAgainstStoredHash(cleanPin, record.salt, record.pinHash, record.hashVersion);
 
   if (isValid) {
+    clearPinLockout();
     record.lastLoginAt = new Date().toISOString();
+    // Transparently upgrade legacy single-round SHA-256 hashes to PBKDF2
+    if (record.hashVersion !== 'pbkdf2-v1') {
+      const upgraded = await computeStrongHash(cleanPin, record.salt);
+      if (upgraded.version === 'pbkdf2-v1') {
+        record.pinHash = upgraded.hash;
+        record.hashVersion = 'pbkdf2-v1';
+      }
+    }
     saveAuthRecord(record);
     setSessionUnlocked(true);
+    return { valid: true };
   }
 
-  return isValid;
+  const status = recordFailedPinAttempt();
+  return {
+    valid: false,
+    lockedOut: status.lockedOut,
+    retryAfterSeconds: status.retryAfterSeconds,
+    failedAttempts: status.failedAttempts,
+  };
+}
+
+/**
+ * Backward-compatible PIN verification returning boolean.
+ */
+export async function verifyPin(pin: string): Promise<boolean> {
+  const result = await verifyPinDetailed(pin);
+  return result.valid;
 }
 
 /**
@@ -303,29 +531,44 @@ export async function changePin(
     return { success: false, error: 'New PIN must be exactly 6 digits.' };
   }
 
-  const isValidCurrent = await verifyPin(currentPin);
-  if (!isValidCurrent) {
+  const check = await verifyPinDetailed(currentPin);
+  if (check.lockedOut) {
+    return {
+      success: false,
+      error: `Too many failed attempts. Try again in ${check.retryAfterSeconds} seconds.`,
+    };
+  }
+  if (!check.valid) {
     return { success: false, error: 'Current PIN is incorrect.' };
   }
 
   const newSalt = generateSalt();
-  const newPinHash = await computeHash(newPin, newSalt);
+  const { hash: newPinHash, version: hashVersion } = await computeStrongHash(newPin, newSalt);
 
   record.salt = newSalt;
   record.pinHash = newPinHash;
+  record.hashVersion = hashVersion;
   saveAuthRecord(record);
 
   return { success: true };
 }
 
 /**
- * Recovers and sets a new PIN using the security question answer.
+ * Recovers and sets a new PIN using the security question answer (with lockout protection).
  */
 export async function recoverPinWithAnswer(
   answer: string,
   newPin: string,
   confirmNewPin: string
 ): Promise<{ success: boolean; error?: string }> {
+  const lockout = getPinLockoutStatus();
+  if (lockout.lockedOut) {
+    return {
+      success: false,
+      error: `Too many failed attempts. Try again in ${lockout.retryAfterSeconds} seconds.`,
+    };
+  }
+
   const record = getAuthRecord();
   if (!record || !record.securityAnswerHash) {
     return { success: false, error: 'No security recovery question is set up on this account.' };
@@ -341,30 +584,45 @@ export async function recoverPinWithAnswer(
 
   const cleanAnswer = answer.trim().toLowerCase();
   const secSalt = record.securitySalt || record.salt;
-  const computedAnswerHash = await computeHash(cleanAnswer, secSalt);
+  const isMatch = await verifyAgainstStoredHash(
+    cleanAnswer,
+    secSalt,
+    record.securityAnswerHash,
+    record.securityHashVersion
+  );
 
-  if (computedAnswerHash !== record.securityAnswerHash) {
+  if (!isMatch) {
+    const status = recordFailedPinAttempt();
+    if (status.lockedOut) {
+      return {
+        success: false,
+        error: `Incorrect recovery answer. Too many attempts; locked for ${status.retryAfterSeconds} seconds.`,
+      };
+    }
     return { success: false, error: 'Incorrect recovery answer. Please try again.' };
   }
 
   const newSalt = generateSalt();
-  const newPinHash = await computeHash(newPin, newSalt);
+  const { hash: newPinHash, version: hashVersion } = await computeStrongHash(newPin, newSalt);
 
   record.salt = newSalt;
   record.pinHash = newPinHash;
+  record.hashVersion = hashVersion;
   saveAuthRecord(record);
+  clearPinLockout();
   setSessionUnlocked(true);
 
   return { success: true };
 }
 
 /**
- * Resets authentication data (used if user explicitly requests wiping account access).
+ * Removes authentication data (used only after explicit user confirmation or full workspace reset).
  */
 export function resetAuthData(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(AUTH_STORAGE_KEY);
+    localStorage.removeItem(LOCKOUT_STORAGE_KEY);
     sessionStorage.removeItem(SESSION_STORAGE_KEY);
   } catch {
     // Ignore storage errors

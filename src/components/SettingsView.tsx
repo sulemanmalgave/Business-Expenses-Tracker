@@ -26,7 +26,8 @@ import {
 } from 'lucide-react';
 import { Category, UserProfile } from '../types';
 import { DEFAULT_CURRENCIES } from '../utils/financeUtils';
-import { changePin } from '../utils/authService';
+import { changePin, getAuthRecord, setupCredentials } from '../utils/authService';
+import { getStorageHealth, StorageHealthInfo } from '../utils/indexedDbStorage';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -63,20 +64,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteBusiness,
   onNavigateTab,
 }) => {
-  // Form parameters
+  // Form parameters (synced whenever active business or profile changes)
   const [businessName, setBusinessName] = useState(profile.businessName);
   const [ownerName, setOwnerName] = useState(profile.ownerName);
   const [email, setEmail] = useState(profile.email);
   const [currency, setCurrency] = useState(profile.currency);
   const [taxRate, setTaxRate] = useState(profile.taxRate.toString());
   const [businessType, setBusinessType] = useState(profile.businessType || 'Freelancer');
-  const [financialYearStart, setFinancialYearStart] = useState(profile.financialYearStart || 'January');
-  const [dateFormatPreference, setDateFormatPreference] = useState(profile.dateFormatPreference || 'YYYY-MM-DD');
-  const [numberFormatPreference, setNumberFormatPreference] = useState(profile.numberFormatPreference || 'en-US');
+  const [financialYearStart, setFinancialYearStart] = useState(profile.financialYearStart || 'April');
+  const [dateFormatPreference, setDateFormatPreference] = useState(profile.dateFormatPreference || 'DD-MM-YYYY');
+  const [numberFormatPreference, setNumberFormatPreference] = useState(profile.numberFormatPreference || 'en-IN');
+
+  useEffect(() => {
+    setBusinessName(profile.businessName);
+    setOwnerName(profile.ownerName);
+    setEmail(profile.email);
+    setCurrency(profile.currency);
+    setTaxRate(profile.taxRate.toString());
+    setBusinessType(profile.businessType || 'Freelancer');
+    setFinancialYearStart(profile.financialYearStart || 'April');
+    setDateFormatPreference(profile.dateFormatPreference || 'DD-MM-YYYY');
+    setNumberFormatPreference(profile.numberFormatPreference || 'en-IN');
+  }, [activeBusinessId, profile.businessName, profile.ownerName, profile.email, profile.currency, profile.taxRate, profile.businessType, profile.financialYearStart, profile.dateFormatPreference, profile.numberFormatPreference]);
 
   // Custom visual feedback states
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
+  const [storageHealth, setStorageHealth] = useState<StorageHealthInfo | null>(null);
   const [entityToDelete, setEntityToDelete] = useState<{ id: string; name: string } | null>(null);
   const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
   const [newBusinessName, setNewBusinessName] = useState('');
@@ -93,21 +107,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setLastBackupTime(raw);
       }
     }
+    getStorageHealth().then(setStorageHealth).catch(() => {});
   }, []);
 
   // Category Builder
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<'income' | 'expense'>('expense');
 
-  // Security & 6-Digit PIN state
+  // Security & 6-Digit PIN state (Pro App Lock feature)
+  const [hasPinConfigured, setHasPinConfigured] = useState<boolean>(() => Boolean(getAuthRecord()));
   const [currentPinInput, setCurrentPinInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [recoveryQInput, setRecoveryQInput] = useState('What is your first school or hometown?');
+  const [recoveryAInput, setRecoveryAInput] = useState('');
   const [pinChangeMsg, setPinChangeMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isUpdatingPin, setIsUpdatingPin] = useState(false);
 
+  const handleToggleAppLock = () => {
+    if (!isPremium) {
+      onUpgradeTrigger?.('6-digit PIN App Lock workspace protection is a Pro feature.');
+      return;
+    }
+    const nextEnabled = !(profile.appLockEnabled !== false && hasPinConfigured);
+    if (nextEnabled && !hasPinConfigured) {
+      setPinChangeMsg({ type: 'error', text: 'Create a 6-digit PIN below to enable App Lock.' });
+      return;
+    }
+    onUpdateProfile({ ...profile, appLockEnabled: nextEnabled });
+    setPinChangeMsg({
+      type: 'success',
+      text: nextEnabled ? 'App Lock enabled.' : 'App Lock disabled (your saved PIN is preserved).',
+    });
+  };
+
+  const handleSetupPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isPremium) {
+      onUpgradeTrigger?.('6-digit PIN App Lock workspace protection is a Pro feature.');
+      return;
+    }
+    setPinChangeMsg(null);
+    if (newPinInput !== confirmPinInput) {
+      setPinChangeMsg({ type: 'error', text: 'PIN and confirmation PIN do not match.' });
+      return;
+    }
+    setIsUpdatingPin(true);
+    try {
+      const res = await setupCredentials(
+        profile.ownerName || profile.businessName || 'Owner',
+        newPinInput,
+        recoveryQInput,
+        recoveryAInput
+      );
+      if (res.success) {
+        setHasPinConfigured(true);
+        onUpdateProfile({ ...profile, appLockEnabled: true });
+        setNewPinInput('');
+        setConfirmPinInput('');
+        setRecoveryAInput('');
+        setPinChangeMsg({ type: 'success', text: 'App Lock PIN configured and enabled!' });
+      } else {
+        setPinChangeMsg({ type: 'error', text: res.error || 'Could not configure PIN.' });
+      }
+    } finally {
+      setIsUpdatingPin(false);
+    }
+  };
+
   const handleChangePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isPremium) {
+      onUpgradeTrigger?.('6-digit PIN App Lock workspace protection is a Pro feature.');
+      return;
+    }
     setPinChangeMsg(null);
     setIsUpdatingPin(true);
     try {
@@ -134,8 +207,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onUpdateProfile({
       ...profile,
       businessName: businessName.trim() || 'Business Workspace',
-      ownerName: ownerName.trim() || 'Finance Manager',
-      email: email.trim() || 'finance@business.local',
+      ownerName: ownerName.trim(),
+      email: email.trim(),
       currency,
       taxRate: parseFloat(taxRate) || 0,
       businessType,
@@ -348,6 +421,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) => setNumberFormatPreference(e.target.value)}
                   className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none text-slate-700 dark:text-slate-300 pointer-events-auto font-sans"
                 >
+                  <option value="en-IN">1,23,456.78 – Indian Format (en-IN)</option>
                   <option value="en-US">1,234.56 – Standard (en-US)</option>
                   <option value="de-DE">1.234,56 – European Dot (de-DE)</option>
                   <option value="fr-FR">1 234,56 – European Space (fr-FR)</option>
@@ -412,7 +486,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Taxonomy Definitions
               </h3>
               <p className="text-[10px] text-slate-400">
-                Create new business classifications for refined Profit & Loss rows
+                Create new business classifications for refined Profit &amp; Loss rows
               </p>
             </div>
 
@@ -496,91 +570,175 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Box 3: Security & 6-Digit PIN Management */}
+          {/* Box 3: Security & 6-Digit PIN App Lock (Pro Feature) */}
           <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/60 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/60 pb-3 gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                   <Lock className="w-4 h-4 text-blue-500" />
-                  <span>Security & 6-Digit PIN</span>
+                  <span>App Lock (6-Digit PIN)</span>
+                  {!isPremium && (
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                      <Sparkles className="w-2.5 h-2.5" />
+                      PRO
+                    </span>
+                  )}
                 </h3>
-                <p className="text-[10px] text-slate-400">Manage your workspace access credentials</p>
+                <p className="text-[10px] text-slate-400">Optional workspace PIN lock. Subscription expiry never deletes or locks out your records.</p>
               </div>
-              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                Active PIN Protection
-              </span>
+              <button
+                type="button"
+                onClick={handleToggleAppLock}
+                className={`px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors shrink-0 ${
+                  isPremium && profile.appLockEnabled !== false && hasPinConfigured
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {isPremium && profile.appLockEnabled !== false && hasPinConfigured ? 'Enabled' : isPremium ? 'Enable' : 'Pro Feature'}
+              </button>
             </div>
 
-            <form onSubmit={handleChangePinSubmit} className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Current 6-Digit PIN
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  required
-                  placeholder="Enter current 6 numbers"
-                  value={currentPinInput}
-                  onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
-                />
+            {!isPremium ? (
+              <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/60 text-xs space-y-2">
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Protect this workspace with a PBKDF2-hashed 6-digit PIN and recovery question on Pro. Your financial data always remains accessible and exportable on Free or expired plans.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onUpgradeTrigger?.('6-digit PIN App Lock workspace protection is a Pro feature.')}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold transition-colors"
+                >
+                  Unlock App Lock with Pro
+                </button>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ) : hasPinConfigured ? (
+              <form onSubmit={handleChangePinSubmit} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    New 6-Digit PIN
+                    Current 6-Digit PIN
                   </label>
                   <input
                     type="password"
                     inputMode="numeric"
                     maxLength={6}
                     required
-                    placeholder="New 6 numbers"
+                    placeholder="Enter current 6 numbers"
+                    value={currentPinInput}
+                    onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      New 6-Digit PIN
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="New 6 numbers"
+                      value={newPinInput}
+                      onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Confirm New PIN
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="Re-enter 6 numbers"
+                      value={confirmPinInput}
+                      onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {pinChangeMsg && (
+                  <div className={`p-2 rounded-xl text-xs flex items-center gap-1.5 ${
+                    pinChangeMsg.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                  }`}>
+                    {pinChangeMsg.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{pinChangeMsg.text}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isUpdatingPin || newPinInput.length !== 6 || newPinInput !== confirmPinInput || !currentPinInput}
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors pointer-events-auto cursor-pointer"
+                >
+                  {isUpdatingPin ? 'Updating PIN...' : 'Update 6-Digit PIN'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleSetupPinSubmit} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    placeholder="Create 6-digit PIN"
                     value={newPinInput}
                     onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100"
                   />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Confirm New PIN
-                  </label>
                   <input
                     type="password"
                     inputMode="numeric"
                     maxLength={6}
                     required
-                    placeholder="Re-enter 6 numbers"
+                    placeholder="Confirm PIN"
                     value={confirmPinInput}
                     onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-center text-slate-800 dark:text-slate-100"
                   />
                 </div>
-              </div>
-
-              {pinChangeMsg && (
-                <div className={`p-2 rounded-xl text-xs flex items-center gap-1.5 ${
-                  pinChangeMsg.type === 'success'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                    : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
-                }`}>
-                  {pinChangeMsg.type === 'success' ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-                  <span>{pinChangeMsg.text}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isUpdatingPin || newPinInput.length !== 6 || newPinInput !== confirmPinInput || !currentPinInput}
-                className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors pointer-events-auto cursor-pointer"
-              >
-                {isUpdatingPin ? 'Updating PIN...' : 'Update 6-Digit PIN'}
-              </button>
-            </form>
+                <input
+                  type="text"
+                  placeholder="Security recovery question"
+                  value={recoveryQInput}
+                  onChange={(e) => setRecoveryQInput(e.target.value)}
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  placeholder="Recovery answer (recommended)"
+                  value={recoveryAInput}
+                  onChange={(e) => setRecoveryAInput(e.target.value)}
+                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100"
+                />
+                {pinChangeMsg && (
+                  <div className={`p-2 rounded-xl text-xs flex items-center gap-1.5 ${
+                    pinChangeMsg.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                  }`}>
+                    <span>{pinChangeMsg.text}</span>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={isUpdatingPin || newPinInput.length !== 6 || newPinInput !== confirmPinInput}
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors"
+                >
+                  {isUpdatingPin ? 'Saving PIN...' : 'Enable 6-Digit App Lock'}
+                </button>
+              </form>
+            )}
           </div>
         </div>
       </div>
@@ -661,6 +819,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
         </div>
+
+        {storageHealth && (
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-700/60 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full ${storageHealth.indexedDbAvailable ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                IndexedDB: {storageHealth.indexedDbAvailable ? 'Active' : 'Unavailable (localStorage fallback)'}
+              </span>
+            </div>
+            <div className="text-slate-600 dark:text-slate-300">
+              Persistent Storage:{' '}
+              <span className="font-mono font-bold">
+                {storageHealth.isPersisted ? 'Granted' : 'Best-effort'}
+              </span>
+            </div>
+            {storageHealth.usageBytes !== null && storageHealth.quotaBytes !== null && storageHealth.quotaBytes > 0 && (
+              <div className="text-slate-600 dark:text-slate-300">
+                Usage:{' '}
+                <span className="font-mono font-bold">
+                  {(storageHealth.usageBytes / (1024 * 1024)).toFixed(2)} MB / {(storageHealth.quotaBytes / (1024 * 1024)).toFixed(0)} MB
+                </span>
+              </div>
+            )}
+            {storageHealth.lastSavedAt && (
+              <div className="text-slate-600 dark:text-slate-300">
+                Last Write:{' '}
+                <span className="font-mono font-bold">
+                  {new Date(storageHealth.lastSavedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Multiple Business Profiles (Pro) */}

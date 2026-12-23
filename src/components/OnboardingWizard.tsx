@@ -56,9 +56,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete, 
   const handleFinish = () => {
     const defaultProfile: UserProfile = {
       businessName: businessName.trim() || 'Business Workspace',
-      ownerName: ownerName.trim() || 'Finance Manager',
+      ownerName: ownerName.trim(),
       currency,
-      email: `${ownerName.trim().toLowerCase().replace(/\s+/g, '') || 'finance'}@${businessName.trim().toLowerCase().replace(/\s+/g, '') || 'business'}.local`,
+      email: '',
       taxRate: 18,
       businessType,
       financialYearStart,
@@ -72,9 +72,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete, 
   const handleQuickSkip = () => {
     const defaultProfile: UserProfile = {
       businessName: businessName.trim() || 'Business Workspace',
-      ownerName: ownerName.trim() || 'Finance Manager',
+      ownerName: ownerName.trim(),
       currency: currency || 'INR',
-      email: 'finance@business.local',
+      email: '',
       taxRate: 18,
       businessType: businessType || 'Small Business / Freelance',
       financialYearStart: financialYearStart || 'April',

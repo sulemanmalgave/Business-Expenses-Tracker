@@ -645,7 +645,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
                           <div className="text-right shrink-0 font-mono font-bold">
                             <span className={tx.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                              {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, profile.currency, profile.numberFormatPreference)}
+                              {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency || profile.currency, profile.numberFormatPreference)}
                             </span>
                           </div>
                         </div>

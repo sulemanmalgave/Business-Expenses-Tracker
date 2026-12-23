@@ -1,5 +1,5 @@
 import { Client, Transaction, ClientFinancialSummary } from '../types';
-import { roundMoney } from './financeCalculations';
+import { isInternalTransfer, roundMoney } from './financeCalculations';
 
 /**
  * Validates a client candidate object.
@@ -91,8 +91,12 @@ export const getClientFinancialSummary = (
     return false;
   });
 
-  // Sort latest first
-  clientTransactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // Sort latest first using ISO string comparison to avoid timezone drift
+  clientTransactions.sort((a, b) => {
+    const cmp = (b.date || '').localeCompare(a.date || '');
+    if (cmp !== 0) return cmp;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
 
   let totalIncome = 0;
   let totalExpenses = 0;
@@ -100,6 +104,7 @@ export const getClientFinancialSummary = (
   let expenseCount = 0;
 
   clientTransactions.forEach((t) => {
+    if (isInternalTransfer(t)) return;
     const rate = typeof t.exchangeRate === 'number' && t.exchangeRate > 0 ? t.exchangeRate : 1;
     const amount = roundMoney(t.amount * rate);
 
@@ -107,11 +112,8 @@ export const getClientFinancialSummary = (
       totalIncome += amount;
       incomeCount++;
     } else if (t.type === 'expense') {
-      // Exclude transfers
-      if (!t.isTransfer && t.category?.toLowerCase() !== 'transfer') {
-        totalExpenses += amount;
-        expenseCount++;
-      }
+      totalExpenses += amount;
+      expenseCount++;
     }
   });
 

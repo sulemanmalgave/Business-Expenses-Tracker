@@ -1,34 +1,54 @@
 import { RecurringBill, Transaction } from '../types';
 
+const parseUtcDate = (dateStr: string): { y: number; m: number; d: number } | null => {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return { y, m, d };
+};
+
+const formatUtcDate = (y: number, m: number, d: number): string => {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
+
+const daysInMonth = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
 /**
- * Calculates the next due date based on frequency.
+ * Calculates the next due date based on frequency with month-end and leap-year clamping.
+ * E.g., 2026-01-31 + monthly => 2026-02-28; 2024-02-29 + yearly => 2025-02-28.
  */
 export const advanceDueDate = (
   currentDueDate: string,
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly'
 ): string => {
-  const d = new Date(currentDueDate);
-  if (isNaN(d.getTime())) {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
+  const parts = parseUtcDate(currentDueDate);
+  if (!parts) {
+    const d = new Date(currentDueDate);
+    if (isNaN(d.getTime())) {
+      return new Date().toISOString().split('T')[0];
+    }
+    return advanceDueDate(d.toISOString().split('T')[0], frequency);
   }
 
+  const { y, m, d } = parts;
   switch (frequency) {
     case 'daily':
-      d.setDate(d.getDate() + 1);
-      break;
+      return formatUtcDate(y, m, d + 1);
     case 'weekly':
-      d.setDate(d.getDate() + 7);
-      break;
-    case 'monthly':
-      d.setMonth(d.getMonth() + 1);
-      break;
-    case 'yearly':
-      d.setFullYear(d.getFullYear() + 1);
-      break;
+      return formatUtcDate(y, m, d + 7);
+    case 'monthly': {
+      const targetYear = m === 12 ? y + 1 : y;
+      const targetMonth = m === 12 ? 1 : m + 1;
+      const clampedDay = Math.min(d, daysInMonth(targetYear, targetMonth));
+      return formatUtcDate(targetYear, targetMonth, clampedDay);
+    }
+    case 'yearly': {
+      const targetYear = y + 1;
+      const clampedDay = Math.min(d, daysInMonth(targetYear, m));
+      return formatUtcDate(targetYear, m, clampedDay);
+    }
   }
-
-  return d.toISOString().split('T')[0];
 };
 
 /**
@@ -46,20 +66,21 @@ export const evaluateRecurringBills = (
   const dueSoon: RecurringBill[] = [];
   const future: RecurringBill[] = [];
 
-  const today = new Date(todayStr).getTime();
-  const sevenDaysFromNow = today + 7 * 24 * 60 * 60 * 1000;
+  const todayParts = parseUtcDate(todayStr);
+  const todayMs = todayParts ? Date.UTC(todayParts.y, todayParts.m - 1, todayParts.d) : new Date(todayStr).getTime();
+  const sevenDaysMs = todayMs + 7 * 24 * 60 * 60 * 1000;
 
   for (const bill of activeBills) {
-    // Check if end date passed
     if (bill.endDate && bill.endDate < todayStr) {
       continue;
     }
 
-    const dueDate = new Date(bill.nextDueDate).getTime();
+    const dueParts = parseUtcDate(bill.nextDueDate);
+    const dueMs = dueParts ? Date.UTC(dueParts.y, dueParts.m - 1, dueParts.d) : new Date(bill.nextDueDate).getTime();
 
     if (bill.nextDueDate < todayStr) {
       overdue.push(bill);
-    } else if (dueDate <= sevenDaysFromNow) {
+    } else if (dueMs <= sevenDaysMs) {
       dueSoon.push(bill);
     } else {
       future.push(bill);
